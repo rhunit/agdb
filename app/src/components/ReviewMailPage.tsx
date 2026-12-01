@@ -44,6 +44,8 @@ export function ReviewMailPage({ reviewsByLocation, loading, failed }: ReviewMai
   const [locations, setLocations] = useState<LocationId[]>(VISIBLE_LOCATION_IDS);
   const [stars, setStars] = useState<number[]>(ALL_STARS);
   const [to, setTo] = useState("");
+  // Optional text of the user's own, placed above the reviews in the mail.
+  const [note, setNote] = useState("");
   const [testTo, setTestTo] = useState(readTestAddress);
   const [busy, setBusy] = useState<"send" | "test" | null>(null);
   const [message, setMessage] = useState<{ ok: boolean; text: string } | null>(null);
@@ -98,6 +100,7 @@ export function ReviewMailPage({ reviewsByLocation, loading, failed }: ReviewMai
       locations,
       stars,
       test,
+      message: note,
     });
     setBusy(null);
     if (!result.ok) {
@@ -231,6 +234,21 @@ export function ReviewMailPage({ reviewsByLocation, loading, failed }: ReviewMai
 
       <div className={styles.card}>
         <div className={styles.cardTitle}>Versturen</div>
+        <div className={styles.field}>
+          <label className={styles.label} htmlFor="review-mail-note">
+            Bericht (optioneel)
+          </label>
+          <textarea
+            id="review-mail-note"
+            className={`${styles.input} ${styles.textarea}`}
+            value={note}
+            rows={4}
+            maxLength={2000}
+            placeholder="Bijvoorbeeld: Hoi team, hieronder de 5-sterrenreviews van vandaag. Top gedaan!"
+            onChange={(e) => setNote(e.target.value)}
+          />
+          <span className={styles.help}>Komt bovenaan de mail te staan, boven de reviews. Ook in de testmail.</span>
+        </div>
         <div className={styles.field}>
           <label className={styles.label} htmlFor="review-mail-to">
             Naar

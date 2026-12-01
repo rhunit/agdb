@@ -60,7 +60,23 @@ export function validateSelection(input: unknown, available: string[]): ReviewMa
   return { period: { start: raw.start, end: raw.end }, locations, stars: starList.sort((a, b) => b - a) };
 }
 
-export function buildReviewMail(selection: ReviewMailSelection, all: AllBusinessReviews, test: boolean) {
+/** The user's own text at the top of the mail: trimmed, at most this long. */
+const MAX_MESSAGE = 2000;
+
+export function cleanMessage(input: unknown): string {
+  if (typeof input !== "string") return "";
+  const text = input.replace(/\r\n?/g, "\n").trim();
+  if (text.length > MAX_MESSAGE) throw new MailError(`Het bericht is te lang (maximaal ${MAX_MESSAGE} tekens).`);
+  return text;
+}
+
+export function buildReviewMail(
+  selection: ReviewMailSelection,
+  all: AllBusinessReviews,
+  test: boolean,
+  /** Optional text of the sender's own, placed above the reviews. */
+  message = "",
+) {
   const { period, locations, stars: starList } = selection;
   const inRange = (r: BusinessReview) => {
     if (!r.createTime) return false;
@@ -78,6 +94,7 @@ export function buildReviewMail(selection: ReviewMailSelection, all: AllBusiness
   const starLabel = starList.length === 5 ? "alle sterren" : starList.map((s) => `${s}★`).join(", ");
 
   const lines = [
+    ...(message ? [message, "", "————————————————————", ""] : []),
     `Reviews · ${periodLabel}`,
     `Locaties: ${groups.map((g) => g.name).join(", ")}`,
     `Sterren: ${starLabel}`,
@@ -115,10 +132,11 @@ export async function sendReviewMail(
   selection: ReviewMailSelection,
   all: AllBusinessReviews,
   test: boolean,
+  message = "",
 ): Promise<{ count: number; sent: string[]; failed: string[] }> {
   const recipients = parseRecipients(to, 10);
   if (recipients.length === 0) throw new MailError("Vul een e-mailadres in.");
-  const mail = buildReviewMail(selection, all, test);
+  const mail = buildReviewMail(selection, all, test, message);
   const sent: string[] = [];
   const failed: string[] = [];
   for (const r of recipients) {

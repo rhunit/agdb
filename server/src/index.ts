@@ -73,7 +73,7 @@ import { runDataMigrations } from "./dataMigrations.js";
 import { loadNotice, NoticeError, saveNotice } from "./noticeStore.js";
 import { generateWeekReport, isWeekReportAvailable, type WeekReportLocation } from "./weekReport.js";
 import { MailError } from "./mailer.js";
-import { sendReviewMail, validateSelection } from "./reviewMail.js";
+import { cleanMessage, sendReviewMail, validateSelection } from "./reviewMail.js";
 import {
   isMailConfigured,
   loadReportMailSettings,
@@ -457,7 +457,8 @@ app.post("/api/review-mail", (req, res, next) => {
     const available = (await listLocations(auth)).map((l) => l.internalId).filter((id): id is InternalLocationId => Boolean(id));
     const selection = validateSelection(req.body, available);
     const all = await reviewsSince(selection.period.start);
-    const result = await sendReviewMail(req.body?.to, selection, all, req.body?.test === true);
+    const message = cleanMessage(req.body?.message);
+    const result = await sendReviewMail(req.body?.to, selection, all, req.body?.test === true, message);
     if (result.sent.length === 0) {
       res.status(502).json({ error: result.failed[0]?.replace(/^[^:]+: /, "") ?? "Versturen mislukt." });
       return;

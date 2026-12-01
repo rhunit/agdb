@@ -643,6 +643,8 @@ export function sendReviewMail(input: {
   locations: LocationId[];
   stars: number[];
   test: boolean;
+  /** Optional text at the top of the mail. */
+  message?: string;
 }) {
   return sendJson<{ count: number; sent: string[]; failed: string[] }>("POST", "/api/review-mail", input, 180_000);
 }
