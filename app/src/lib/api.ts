@@ -6,6 +6,7 @@ import type {
   WeeklyLogEntry,
 } from "../types";
 import { classifyServerError, clearApiFailure, recordApiFailure } from "./apiFailures";
+import { isRefreshing } from "./refresh";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL as string | undefined;
 
@@ -137,7 +138,9 @@ export async function fetchLiveBusinessReviews(): Promise<Partial<
   Record<LocationId, LiveBusinessReview[]>
 > | null> {
   if (!hasLiveBackend()) return null;
-  return getJson<Partial<Record<LocationId, LiveBusinessReview[]>>>("/api/business-reviews");
+  return getJson<Partial<Record<LocationId, LiveBusinessReview[]>>>(
+    `/api/business-reviews${isRefreshing() ? "?refresh=1" : ""}`,
+  );
 }
 
 /** The complete review history per location (not just the recent window
@@ -149,7 +152,7 @@ export async function fetchLiveAllBusinessReviews(): Promise<Partial<
   // Pulls every review for every location — noticeably slower than the
   // other calls, so it gets a longer timeout before counting as hung.
   return getJson<Partial<Record<LocationId, LiveBusinessReview[]>>>(
-    "/api/business-reviews-all",
+    `/api/business-reviews-all${isRefreshing() ? "?refresh=1" : ""}`,
     // Up to 10,000 reviews per location now (Sloterdijk alone has more
     // than 2,000), fetched 50 at a time.
     240_000,

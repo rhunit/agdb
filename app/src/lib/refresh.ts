@@ -46,6 +46,12 @@ export function trackLoad<T>(promise: Promise<T>): Promise<T> {
   });
 }
 
+/** True while "Vernieuwen" is reloading: requests then ask the server to
+ * fetch what's new at Google first, instead of its stored list. */
+export function isRefreshing(): boolean {
+  return state.refreshing;
+}
+
 export function useRefreshState(): RefreshState {
   return useSyncExternalStore(subscribe, () => state);
 }

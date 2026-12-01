@@ -360,6 +360,22 @@ export interface AllBusinessReviews {
  *
  * Same per-location fault isolation as getRecentBusinessReviews — one
  * location erroring must not blank out the others. */
+/** One location's reviews: everything (no `stopBefore`, up to 10,000), or
+ * only the newest-updated ones down to `stopBefore`. Also reports whether
+ * a full listing holds the location's whole list. */
+export async function fetchLocationReviews(
+  auth: OAuth2Client,
+  loc: DiscoveredLocation,
+  stopBefore?: string,
+): Promise<{ reviews: BusinessReview[]; complete: boolean }> {
+  const listing = await listBusinessReviewsWithTotal(auth, loc.accountName, loc.googleLocationId, 200, stopBefore);
+  const complete =
+    !stopBefore &&
+    !listing.truncated &&
+    (listing.totalReviewCount === null || listing.reviews.length >= listing.totalReviewCount);
+  return { reviews: listing.reviews, complete };
+}
+
 /** The reviews created or updated since `sinceIso`, per location — only
  * the newest pages, not the whole history. For the report and "Reviews
  * mailen", which only need a period (the full history of every location

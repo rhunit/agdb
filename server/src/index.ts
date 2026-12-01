@@ -14,22 +14,16 @@ import {
 import type { InternalLocationId } from "./googleBusinessProfile.js";
 import { getWeeklySearchViews, listLocations } from "./googleBusinessProfile.js";
 import {
-  getAllBusinessReviews,
-  getBusinessReviewsSince,
-  getRecentBusinessReviews,
   listBusinessReviews,
   getCurrentReply,
   replyToReview,
   ReviewNotFoundError,
   diagnoseReview,
   getReviewReplyUrl,
-  reviewExists,
 } from "./googleBusinessReviews.js";
 import { ACTIVE_LOCATIONS, getAllPlacesSummaries } from "./googlePlaces.js";
 import { getWeeklyReviewGrowth, recordSnapshot } from "./placesHistoryStore.js";
 import {
-  diffAndRecordReviews,
-  missingReviewIds,
   listRemovedReviews,
   listReviewEdits,
 } from "./reviewHistoryStore.js";
@@ -74,6 +68,13 @@ import { loadNotice, NoticeError, saveNotice } from "./noticeStore.js";
 import { generateWeekReport, isWeekReportAvailable, type WeekReportLocation } from "./weekReport.js";
 import { MailError } from "./mailer.js";
 import { cleanMessage, sendReviewMail, validateSelection } from "./reviewMail.js";
+import {
+  applyReply,
+  getStoredReviews,
+  recentStoredReviews,
+  refreshStoredReviews,
+  scheduleReviewStore,
+} from "./reviewStore.js";
 import {
   isMailConfigured,
   loadReportMailSettings,
@@ -308,110 +309,27 @@ app.get("/api/places-review-growth", (_req, res) => {
 // location via the legacy v4 API (complete, correctly ordered, includes
 // reply status) — confirmed working, replaces the Places-based review
 // feed's 5-review relevance-ranked cap.
-app.get("/api/business-reviews", async (_req, res) => {
+app.get("/api/business-reviews", async (req, res) => {
   try {
-    const auth = getAuthorizedClient();
-    const locations = await listLocations(auth);
-    const reviews = await getRecentBusinessReviews(auth, locations);
-    res.json(reviews);
+    // From the server's own review list (see reviewStore.ts), not Google.
+    if (req.query.refresh === "1") await refreshStoredReviews(0);
+    res.json(await recentStoredReviews(14));
   } catch (err) {
     console.error(err);
     res.status(503).json({ error: (err as Error).message });
   }
 });
 
-// Backs the "Alle reviews" page — the complete review history per
-// location, not just the recent window /api/business-reviews uses for
-// the dashboard's weekly stats and feed. Also the only point that ever
-// sees a location's *complete* review set in one go, which is why edit/
-// removal detection (see reviewHistoryStore.ts) piggybacks on it rather
-// than the recent-window endpoint — a review missing from a 14-day
-// window just means it's old, not removed.
-// The full history is thousands of reviews (dozens of pages per location),
-// and the dashboard and "Alle reviews" both ask for it. Requests that come
-// in while a fetch is running share it, and a result stays good for a
-// minute, so several open tabs don't each walk every page at Google.
-const ALL_REVIEWS_FRESH_MS = 60_000;
-let allReviewsInFlight: Promise<Awaited<ReturnType<typeof getAllBusinessReviews>>> | null = null;
-let allReviewsCache: { at: number; data: Awaited<ReturnType<typeof getAllBusinessReviews>> } | null = null;
+// Backs "Alle reviews" (and Rapportage, the dashboard's star split): the
+// complete review history per location, kept by the server — edit and
+// removal detection happen in reviewStore.ts's own refreshes.
 
-// On an incomplete fetch, reviews that dropped out of the list are asked
-// for one by one; those Google answers "not found" for may count as removed.
-// Capped per run so a big gap never turns into hundreds of calls.
-const MAX_MISSING_CHECKS_PER_LOCATION = 25;
-
-async function checkMissingReviews(
-  auth: ReturnType<typeof getAuthorizedClient>,
-  locations: Awaited<ReturnType<typeof listLocations>>,
-  location: InternalLocationId,
-  list: Parameters<typeof missingReviewIds>[1],
-): Promise<Set<string>> {
-  const gone = new Set<string>();
-  const match = locations.find((l) => l.internalId === location);
-  if (!match) return gone;
-  // A different random handful each run, so a long list still gets through.
-  const missing = missingReviewIds(location, list)
-    .map((id) => ({ id, order: Math.random() }))
-    .sort((a, b) => a.order - b.order)
-    .slice(0, MAX_MISSING_CHECKS_PER_LOCATION)
-    .map((m) => m.id);
-  for (const reviewId of missing) {
-    if ((await reviewExists(auth, match.accountName, match.googleLocationId, reviewId)) === false) {
-      gone.add(reviewId);
-    }
-  }
-  if (missing.length > 0) {
-    console.log(
-      `review history: ${location} incomplete fetch — checked ${missing.length} missing review(s), ${gone.size} not found at Google`,
-    );
-  }
-  return gone;
-}
-
-/** Reviews from a day (Dutch time) on, for the report and "Reviews mailen":
- * the fresh full list when there is one, otherwise only the newest pages. */
-async function reviewsSince(sinceDay: string) {
-  if (allReviewsCache && Date.now() - allReviewsCache.at < ALL_REVIEWS_FRESH_MS) return allReviewsCache.data;
-  // A few hours' margin before midnight; the callers filter by Dutch day.
-  const sinceIso = new Date(Date.parse(`${sinceDay}T00:00:00Z`) - 3 * 3600_000).toISOString();
-  const auth = getAuthorizedClient();
-  return getBusinessReviewsSince(auth, await listLocations(auth), sinceIso);
-}
-
-async function fetchAllReviewsShared() {
-  if (allReviewsCache && Date.now() - allReviewsCache.at < ALL_REVIEWS_FRESH_MS) {
-    return allReviewsCache.data;
-  }
-  allReviewsInFlight ??= (async () => {
-    const auth = getAuthorizedClient();
-    const locations = await listLocations(auth);
-    const data = await getAllBusinessReviews(auth, locations);
-    // Compared with the stored history once per fetch — never twice for
-    // the same data, since a removal needs two separate fetches to agree.
-    for (const [location, list] of Object.entries(data.reviews)) {
-      const id = location as InternalLocationId;
-      try {
-        const complete = data.complete[id] ?? false;
-        const confirmedGone = complete
-          ? new Set<string>()
-          : await checkMissingReviews(auth, locations, id, list ?? []);
-        diffAndRecordReviews(id, list ?? [], complete, confirmedGone);
-      } catch (err) {
-        console.error(`diffAndRecordReviews failed for ${location}:`, err);
-      }
-    }
-    allReviewsCache = { at: Date.now(), data };
-    return data;
-  })().finally(() => {
-    allReviewsInFlight = null;
-  });
-  return allReviewsInFlight;
-}
-
-app.get("/api/business-reviews-all", async (_req, res) => {
+app.get("/api/business-reviews-all", async (req, res) => {
   try {
-    const { reviews } = await fetchAllReviewsShared();
-    res.json(reviews);
+    // The server's own list (reviewStore.ts): no Google fetch per visit.
+    // "Vernieuwen" (refresh=1) fetches only what's new first.
+    const all = req.query.refresh === "1" ? await refreshStoredReviews(0) : await getStoredReviews();
+    res.json(all.reviews);
   } catch (err) {
     console.error(err);
     res.status(503).json({ error: (err as Error).message });
@@ -456,7 +374,7 @@ app.post("/api/review-mail", (req, res, next) => {
     const auth = getAuthorizedClient();
     const available = (await listLocations(auth)).map((l) => l.internalId).filter((id): id is InternalLocationId => Boolean(id));
     const selection = validateSelection(req.body, available);
-    const all = await reviewsSince(selection.period.start);
+    const all = await refreshStoredReviews(2 * 60_000);
     const message = cleanMessage(req.body?.message);
     const result = await sendReviewMail(req.body?.to, selection, all, req.body?.test === true, message);
     if (result.sent.length === 0) {
@@ -502,7 +420,7 @@ app.put("/api/admin/report-mail", requirePermission("admin"), (req, res) => {
 // Starts the test and answers right away (202); the card polls the status.
 app.post("/api/admin/report-mail/test", requirePermission("admin"), (req, res) => {
   try {
-    startTestReport(String(req.body?.to ?? ""), reviewsSince);
+    startTestReport(String(req.body?.to ?? ""), () => refreshStoredReviews(60_000));
     res.status(202).json(reportMailStatus());
   } catch (err) {
     res.status(err instanceof ReportMailError ? 400 : 500).json({ error: (err as Error).message });
@@ -685,8 +603,9 @@ app.post("/api/business-reviews/:location/:reviewId/reply", requirePermission("r
       reviewId,
       comment.trim(),
     );
-    // The cached full list no longer matches Google.
-    allReviewsCache = null;
+    // Into the server's own review list at once, so "Beantwoord" shows
+    // right away (also after reloading).
+    applyReply(location as InternalLocationId, reviewId, reply.comment, reply.updateTime);
     // Google has now accepted the reply; record who sent it. A failure to
     // write the log must not turn a reply that's already public into an error.
     let logged = null;
@@ -971,7 +890,8 @@ app.listen(PORT, () => {
   console.log(`Review Radar server listening on http://localhost:${PORT}`);
   console.log(describeLoginSetup());
   scheduleMentionChecks();
-  scheduleReportMail(reviewsSince);
+  scheduleReportMail(() => refreshStoredReviews(60_000));
+  scheduleReviewStore();
   console.log(
     isConnected()
       ? "Google Business Profile: connected"
