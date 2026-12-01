@@ -13,6 +13,9 @@ export interface ReviewMailSelection {
   stars: number[];
 }
 
+/** Replies to a "Reviews mailen" mail go here rather than to rapport@. */
+const REPLY_TO = process.env.REVIEW_MAIL_REPLY_TO ?? "warehouse@amsterdamgenetics.com";
+
 /** Only this many reviews go into one mail; the rest is summed up as "… en N meer". */
 const MAX_REVIEWS = 500;
 
@@ -141,7 +144,7 @@ export async function sendReviewMail(
   const failed: string[] = [];
   for (const r of recipients) {
     try {
-      await sendEmail({ to: r, subject: mail.subject, text: mail.text });
+      await sendEmail({ to: r, subject: mail.subject, text: mail.text, replyTo: REPLY_TO });
       sent.push(r);
     } catch (err) {
       failed.push(`${r}: ${(err as Error).message}`);

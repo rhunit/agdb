@@ -18,6 +18,8 @@ export interface OutgoingMail {
   text?: string;
   html?: string;
   attachments?: { filename: string; content: Buffer }[];
+  /** Where "Beantwoorden" goes, instead of the sending address. */
+  replyTo?: string;
 }
 
 export async function sendEmail(mail: OutgoingMail): Promise<void> {
@@ -30,6 +32,7 @@ export async function sendEmail(mail: OutgoingMail): Promise<void> {
       from: MAIL_FROM,
       to: [mail.to],
       subject: mail.subject,
+      ...(mail.replyTo ? { reply_to: mail.replyTo } : {}),
       ...(mail.text !== undefined ? { text: mail.text } : {}),
       ...(mail.html !== undefined ? { html: mail.html } : {}),
       ...(mail.attachments
