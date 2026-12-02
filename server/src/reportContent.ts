@@ -71,18 +71,21 @@ export function formatPeriod(p: ReportPeriod): string {
 }
 
 /** The month blocks for a mail sent on `sendDay` ("2026-11-30"): the month
- * so far, from the 1st up to and including the day of sending. When the
- * previous weekly mail went out in an earlier month, that month's full
- * final standing comes first — that mail was sent before its last day(s)
- * were over, so they'd otherwise never be counted in a standing. */
+ * so far, from the 1st up to and including the day BEFORE sending — the
+ * mail goes out at 09:00, so the day itself isn't complete yet. When the
+ * previous weekly mail's standing stopped before the end of a month, that
+ * month's full final standing comes first, so its last days are never left
+ * out. A standing that ends on a month's last day is that final standing. */
 export function monthBlocks(sendDay: string): { period: ReportPeriod; final: boolean }[] {
   const blocks: { period: ReportPeriod; final: boolean }[] = [];
-  const previousSend = addDays(sendDay, -7);
-  if (previousSend.slice(0, 7) !== sendDay.slice(0, 7)) {
-    const lastDay = addDays(`${sendDay.slice(0, 8)}01`, -1);
+  const upTo = addDays(sendDay, -1);
+  const isLastOfMonth = (day: string) => addDays(day, 1).slice(8) === "01";
+  const previousUpTo = addDays(upTo, -7);
+  if (previousUpTo.slice(0, 7) !== upTo.slice(0, 7) && !isLastOfMonth(previousUpTo)) {
+    const lastDay = addDays(`${upTo.slice(0, 8)}01`, -1);
     blocks.push({ period: { start: `${lastDay.slice(0, 8)}01`, end: lastDay }, final: true });
   }
-  blocks.push({ period: { start: `${sendDay.slice(0, 8)}01`, end: sendDay }, final: false });
+  blocks.push({ period: { start: `${upTo.slice(0, 8)}01`, end: upTo }, final: isLastOfMonth(upTo) });
   return blocks;
 }
 
@@ -337,7 +340,7 @@ export function buildReportModel(
           }
         : {
             title: `Maandstand review bonus · ${formatPeriod(month.period)}`,
-            intro: `Stand van de maand tot en met vandaag, zodat elk team ziet waar het staat. ${rule}`,
+            intro: `Stand van de maand tot en met gisteren (een volledige dag), zodat elk team ziet waar het staat. ${rule}`,
             rows,
             total: monthRow("Totaal", all),
           };
