@@ -163,7 +163,7 @@ export function nextRun(s: ReportMailSettings, now = new Date()): string | null 
 type ReviewSource = (sinceDay: string) => Promise<AllBusinessReviews>;
 
 /** `sendDay`: the day the mail goes out (Dutch time) — the month standing
- * runs from the 1st up to and including it. */
+ * runs from the 1st up to and including the day before. */
 async function buildReport(period: ReportPeriod, getReviews: ReviewSource, sendDay: string) {
   // Only what the report covers: the week and the month block(s).
   const earliest = [period.start, ...monthBlocks(sendDay).map((b) => b.period.start)].sort()[0];
