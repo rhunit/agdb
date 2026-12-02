@@ -26,15 +26,17 @@ function stars(n: number): string {
   return "★".repeat(n) + "☆".repeat(5 - n);
 }
 
+const DATE_TIME_FORMAT = new Intl.DateTimeFormat("nl-NL", {
+  timeZone: "Europe/Amsterdam",
+  day: "numeric",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+});
+
 function dutchDateTime(iso: string): string {
-  return new Intl.DateTimeFormat("nl-NL", {
-    timeZone: "Europe/Amsterdam",
-    day: "numeric",
-    month: "short",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(iso));
+  return DATE_TIME_FORMAT.format(new Date(iso));
 }
 
 function reviewLines(r: BusinessReview): string[] {

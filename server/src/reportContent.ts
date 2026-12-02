@@ -31,8 +31,13 @@ const NUMBER_WORDS = ["nul", "één", "twee", "drie", "vier", "vijf", "zes", "ze
 // ---- Dates (always Dutch time) ----
 
 /** "2026-11-16" for a moment, in Dutch time. */
+// Made once: a new Intl.DateTimeFormat per call (once per review, for
+// 15,000+ reviews) took over a gigabyte of memory outside the JS heap and
+// seconds of CPU — enough to stall the 512 MB server on every report.
+const DAY_FORMAT = new Intl.DateTimeFormat("sv-SE", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" });
+
 export function amsterdamDay(d: Date): string {
-  return new Intl.DateTimeFormat("sv-SE", { timeZone: TZ, year: "numeric", month: "2-digit", day: "2-digit" }).format(d);
+  return DAY_FORMAT.format(d);
 }
 
 function addDays(day: string, n: number): string {
