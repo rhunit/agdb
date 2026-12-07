@@ -159,19 +159,33 @@ export function overviewSentence(locations: { name: string; counts: StarCounts }
   const bestShare = Math.max(...withReviews.map(share));
   const best = withReviews.filter((l) => share(l) === bestShare && !busiest.includes(l));
   if (best.length > 0 && bestShare > 0) {
-    const fewest = Math.min(...best.map((l) => countTotal(l.counts)));
     const pct = formatFivePct(best[0].counts);
-    const few = fewest < 5;
-    sentences.push(
-      `${volume}; ${joinNames(best.map((l) => l.name))} ${best.length > 1 ? "halen" : "haalt"} ${pct} vijf sterren${
-        few ? `, maar op slechts ${fewest === 1 ? "één beoordeling" : `${fewest} beoordelingen`}` : ""
-      }.`,
-    );
-    if (few) {
-      sentences.push(
-        "Een percentage over zo weinig reviews is geen eerlijke vergelijking met een locatie met tientallen beoordelingen.",
+    // Locations with only a handful of reviews are named apart, so their
+    // "slechts één beoordeling" is never read as being about a location
+    // that got its 100% over 18 reviews.
+    const solid = best.filter((l) => countTotal(l.counts) >= 5);
+    const small = best.filter((l) => countTotal(l.counts) < 5);
+    const verb = (n: number) => (n > 1 ? "halen" : "haalt");
+    const parts: string[] = [];
+    if (solid.length > 0) {
+      parts.push(
+        `${volume}; ${joinNames(solid.map((l) => `${l.name} (${countTotal(l.counts)} reviews)`))} ${verb(solid.length)} ${pct} vijf sterren.`,
       );
     }
+    if (small.length > 0) {
+      const totals = small.map((l) => countTotal(l.counts));
+      const over =
+        totals.length === 1
+          ? totals[0] === 1
+            ? "één beoordeling"
+            : `${totals[0]} beoordelingen`
+          : `${joinNames(totals.map(String))} beoordelingen`;
+      const lead = solid.length > 0 ? "" : `${volume}; `;
+      const what = solid.length > 0 ? "dat ook" : `${pct} vijf sterren`;
+      parts.push(`${lead}${joinNames(small.map((l) => l.name))} ${verb(small.length)} ${what}, maar op slechts ${over}.`);
+      parts.push("Een percentage over zo weinig reviews is geen eerlijke vergelijking met een locatie met tientallen beoordelingen.");
+    }
+    sentences.push(...parts);
   } else {
     sentences.push(`${volume}.`);
   }
