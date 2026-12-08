@@ -652,6 +652,26 @@ export function sendReviewMail(input: {
   return sendJson<{ count: number; sent: string[]; failed: string[] }>("POST", "/api/review-mail", input, 180_000);
 }
 
+/** "Rapport op maat" (Rapportage): made and mailed in the background. */
+export interface CustomReportStatus {
+  running: boolean;
+  result: { at: string; ok: boolean; period: string; recipients: string[]; sent: number; message: string } | null;
+}
+
+export function fetchCustomReportStatus(): Promise<CustomReportStatus | null> {
+  return getJson<CustomReportStatus>("/api/custom-report");
+}
+
+export function startCustomReport(input: {
+  to: string;
+  start: string;
+  end: string;
+  locations: LocationId[];
+  stars: number[];
+}) {
+  return sendJson<CustomReportStatus>("POST", "/api/custom-report", input);
+}
+
 export async function fetchAccounts(): Promise<AccountListing[] | null> {
   return getJson<AccountListing[]>("/api/admin/users");
 }

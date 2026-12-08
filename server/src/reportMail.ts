@@ -164,13 +164,21 @@ type ReviewSource = (sinceDay: string) => Promise<AllBusinessReviews>;
 
 /** `sendDay`: the day the mail goes out (Dutch time) — the month standing
  * runs from the 1st up to and including the day before. */
-async function buildReport(period: ReportPeriod, getReviews: ReviewSource, sendDay: string) {
-  // Only what the report covers: the week and the month block(s).
-  const earliest = [period.start, ...monthBlocks(sendDay).map((b) => b.period.start)].sort()[0];
+async function buildReport(period: ReportPeriod, getReviews: ReviewSource, sendDay: string, custom?: CustomSelection) {
+  // A report on demand has no month standing (the bonus belongs to the
+  // weekly mail), and only the chosen locations and star ratings.
+  const blocks = custom ? [] : monthBlocks(sendDay);
+  // Only what the report covers: the period and the month block(s).
+  const earliest = [period.start, ...blocks.map((b) => b.period.start)].sort()[0];
   const { reviews } = await getReviews(earliest);
-  const locations = REPORT_LOCATIONS.filter((l) => reviews[l.id] !== undefined).map((l) => ({
+  const included = REPORT_LOCATIONS.filter(
+    (l) => reviews[l.id] !== undefined && (!custom || custom.locations.includes(l.id)),
+  );
+  const locations = included.map((l) => ({
     ...l,
-    reviews: (reviews[l.id] ?? []).filter((r) => inPeriod(r.createTime, period)),
+    reviews: (reviews[l.id] ?? []).filter(
+      (r) => inPeriod(r.createTime, period) && (!custom || custom.stars.includes(r.rating)),
+    ),
   }));
   const removedInPeriod = listRemovedReviews(locations.map((l) => l.id as InternalLocationId)).filter((r) =>
     inPeriod(r.detectedAt, period),
@@ -194,14 +202,14 @@ async function buildReport(period: ReportPeriod, getReviews: ReviewSource, sendD
       console.error("report mail: AI texts failed, sending without them:", (err as Error).message);
     }
   }
-  const months = monthBlocks(sendDay).map((block) => ({
+  const months = blocks.map((block) => ({
     ...block,
-    locations: REPORT_LOCATIONS.filter((l) => reviews[l.id] !== undefined).map((l) => ({
+    locations: included.map((l) => ({
       name: l.name,
       reviews: (reviews[l.id] ?? []).filter((r) => inPeriod(r.createTime, block.period)),
     })),
   }));
-  const model = buildReportModel(period, locations, texts, removedInPeriod, months);
+  const model = buildReportModel(period, locations, texts, removedInPeriod, months, custom ? { stars: custom.stars } : undefined);
   return { model, html: renderReportHtml(model, DASHBOARD_URL), pdf: await renderReportPdf(model) };
 }
 
@@ -218,14 +226,17 @@ export async function sendReport(
   test: boolean,
   /** The day of sending (Dutch time): the month standing runs up to it. */
   sendDay: string = amsterdamDay(new Date()),
+  /** "Rapport op maat": chosen locations and star ratings, no month standing. */
+  custom?: CustomSelection,
 ): Promise<ReportMailResult> {
   const label = formatPeriod(period);
   const result: ReportMailResult = { at: new Date().toISOString(), ok: false, period: label, recipients, sent: 0, message: "", test };
   try {
     if (recipients.length === 0) throw new MailError("Geen ontvangers ingesteld.");
-    const { html, pdf } = await buildReport(period, getReviews, sendDay);
-    const subject = `${test ? "[Test] " : ""}Google Reviews weekrapport ${label}`;
-    const filename = `Google Reviews weekrapport ${label}.pdf`;
+    const { html, pdf } = await buildReport(period, getReviews, sendDay, custom);
+    const kind = custom ? "rapport" : "weekrapport";
+    const subject = `${test ? "[Test] " : ""}Google Reviews ${kind} ${label}`;
+    const filename = `Google Reviews ${kind} ${label}.pdf`;
     const failed: string[] = [];
     for (const to of recipients) {
       try {
@@ -317,4 +328,65 @@ export function scheduleReportMail(getReviews: ReviewSource): void {
   const run = () => void tick(getReviews).catch((err) => console.error("report mail tick failed:", err));
   setTimeout(run, 60_000);
   setInterval(run, 5 * 60_000);
+}
+
+// ---- Rapport op maat (Rapportage page) ----
+
+export interface CustomSelection {
+  locations: string[];
+  stars: number[];
+}
+
+export interface CustomReportStatus {
+  running: boolean;
+  result: ReportMailResult | null;
+}
+
+/** Per user: the report being made, or the last one's result. */
+const customJobs = new Map<string, CustomReportStatus>();
+
+export function customReportStatus(username: string): CustomReportStatus {
+  return customJobs.get(username) ?? { running: false, result: null };
+}
+
+/** Checks the request; throws a MailError with a Dutch message when it's off. */
+export function validateCustomReport(input: unknown): { period: ReportPeriod; selection: CustomSelection; recipients: string[] } {
+  const raw = (input ?? {}) as { start?: unknown; end?: unknown; locations?: unknown; stars?: unknown; to?: unknown };
+  const day = /^\d{4}-\d{2}-\d{2}$/;
+  if (typeof raw.start !== "string" || typeof raw.end !== "string" || !day.test(raw.start) || !day.test(raw.end) || raw.start > raw.end) {
+    throw new MailError("Kies een geldig tijdvak.");
+  }
+  const ids = REPORT_LOCATIONS.map((l) => l.id as string);
+  const locations = Array.isArray(raw.locations)
+    ? [...new Set(raw.locations.filter((l): l is string => typeof l === "string" && ids.includes(l)))]
+    : [];
+  const stars = Array.isArray(raw.stars)
+    ? [...new Set(raw.stars.filter((st): st is number => [1, 2, 3, 4, 5].includes(st as number)))]
+    : [];
+  if (locations.length === 0) throw new MailError("Kies minstens één locatie.");
+  if (stars.length === 0) throw new MailError("Kies minstens één aantal sterren.");
+  const recipients = parseRecipients(String(raw.to ?? ""));
+  if (recipients.length === 0) throw new MailError("Vul een e-mailadres in.");
+  return { period: { start: raw.start, end: raw.end }, selection: { locations, stars }, recipients };
+}
+
+/** Builds and mails the report in the background (AI texts and the PDF take
+ * longer than Northflank waits for an answer); the page polls the status. */
+export function startCustomReport(username: string, input: unknown, getReviews: ReviewSource): void {
+  if (!isMailConfigured()) throw new MailError("Mailen is nog niet ingesteld (RESEND_API_KEY ontbreekt).");
+  const { period, selection, recipients } = validateCustomReport(input);
+  if (customReportStatus(username).running) throw new MailError("Je rapport wordt nog gemaakt; wacht even tot dat klaar is.");
+  if (testRunning || running || [...customJobs.values()].some((j) => j.running)) {
+    throw new MailError("Er wordt al een ander rapport gemaakt; probeer het over een minuut opnieuw.");
+  }
+  customJobs.set(username, { running: true, result: null });
+  void sendReport(period, recipients, getReviews, false, amsterdamDay(new Date()), selection)
+    .then((result) => customJobs.set(username, { running: false, result }))
+    .catch((err) => {
+      console.error("custom report failed:", err);
+      customJobs.set(username, {
+        running: false,
+        result: { at: new Date().toISOString(), ok: false, period: formatPeriod(period), recipients, sent: 0, message: "Er ging iets mis bij het maken van het rapport.", test: false },
+      });
+    });
 }

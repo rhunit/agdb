@@ -50,7 +50,7 @@ export function renderReportHtml(model: ReportModel, dashboardUrl: string | null
 <div style="max-width:680px;margin:0 auto;padding:24px 16px;">
 <h1 style="margin:0 0 12px;font-size:24px;color:${GREEN};letter-spacing:0.3px;">${esc(model.title)}</h1>
 ${p(model.subtitle)}
-${h2("De week in één oogopslag")}
+${h2(model.glanceTitle)}
 ${table(["Locatie", "5★", "4★", "3★", "2★", "1★", "Totaal", "Gem.", "5★ %"], glanceRows, 560)}
 ${p(model.overview)}
 ${model.monthStatus
@@ -70,7 +70,7 @@ ${model.monthStatus
 ${sections}
 ${h2("Datakwaliteit en vergelijkbaarheid")}
 ${p(model.dataQuality)}
-${h2("Samen de nieuwe week in")}
+${h2(model.closingTitle)}
 ${p(model.closing)}
 <p style="margin:24px 0 0;font-size:12px;color:#6f5d58;">Het rapport staat ook als PDF in de bijlage.${
     dashboardUrl ? ` Bekijk alle reviews in het <a href="${esc(dashboardUrl)}" style="color:${GREEN};">dashboard</a>.` : ""

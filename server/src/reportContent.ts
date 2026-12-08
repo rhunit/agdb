@@ -264,6 +264,9 @@ export interface ReportModel {
   periodLabel: string;
   title: string;
   subtitle: string;
+  /** "De week in één oogopslag", or "De periode …" for a report on demand. */
+  glanceTitle: string;
+  closingTitle: string;
   glance: { name: string; counts: StarCounts; total: number; average: string; fivePct: string }[];
   glanceTotal: { counts: StarCounts; total: number; average: string; fivePct: string };
   overview: string;
@@ -288,8 +291,15 @@ export function buildReportModel(
   removedInPeriod: number,
   /** Per month block (see monthBlocks): the reviews in it, per location. */
   months: { period: ReportPeriod; final: boolean; locations: { name: string; reviews: BusinessReview[] }[] }[] = [],
+  /** A report put together on the Rapportage page ("Rapport op maat"): any
+   * period, a choice of locations, and optionally only some star ratings. */
+  custom?: { stars: number[] },
 ): ReportModel {
   const periodLabel = formatPeriod(period);
+  const allStars = !custom || custom.stars.length === 5;
+  const starNote = allStars
+    ? ""
+    : ` Alleen reviews met ${joinList([...custom.stars].sort((a, b) => b - a).map((s) => `${s}★`))} zijn meegenomen.`;
   const withCounts = locations.map((l) => ({ ...l, counts: starCounts(l.reviews) }));
   const total: StarCounts = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
   for (const l of withCounts) for (const s of [1, 2, 3, 4, 5] as const) total[s] += l.counts[s];
@@ -337,7 +347,11 @@ export function buildReportModel(
     period,
     periodLabel,
     title: "GOOGLE REVIEWS | SAMEN STERK",
-    subtitle: `Gezamenlijk weekrapport · ${periodLabel} · Voor alle ${NUMBER_WORDS[locations.length] ?? locations.length} de teams`,
+    subtitle: custom
+      ? `Rapport op maat · ${periodLabel} · ${joinList(locations.map((l) => l.name))}${allStars ? "" : ` · ${[...custom.stars].sort((a, b) => b - a).map((st) => `${st}★`).join(", ")}`}`
+      : `Gezamenlijk weekrapport · ${periodLabel} · Voor alle ${NUMBER_WORDS[locations.length] ?? locations.length} de teams`,
+    glanceTitle: custom ? "De periode in één oogopslag" : "De week in één oogopslag",
+    closingTitle: custom ? "Samen verder" : "Samen de nieuwe week in",
     glance: withCounts.map((l) => ({
       name: l.name,
       counts: l.counts,
@@ -371,7 +385,7 @@ export function buildReportModel(
     }),
     sections,
     dataQuality:
-      `Bron: Google Business Profile, reviews met aanmaakdatum ${periodLabel}. De cijfers zijn momentopnamen van de beschikbare reviewrecords.${removedNote} ` +
+      `Bron: Google Business Profile, reviews met aanmaakdatum ${periodLabel}. De cijfers zijn momentopnamen van de beschikbare reviewrecords.${starNote}${removedNote} ` +
       "Vergelijkingen met de vorige week zijn hier niet opgenomen. Negatieve reviews kunnen meerdere inhoudelijke categorieën raken, maar tellen in het sterrentotaal slechts één keer mee." +
       (texts
         ? " Letterlijke klantcitaten zijn bewust beperkt; samenvattingen onderscheiden klantmeningen van vastgestelde feiten."

@@ -84,6 +84,8 @@ import {
   scheduleReportMail,
   isTestRunning,
   startTestReport,
+  customReportStatus,
+  startCustomReport,
 } from "./reportMail.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -389,6 +391,36 @@ app.post("/api/review-mail", (req, res, next) => {
     }
     console.error(err);
     res.status(503).json({ error: (err as Error).message });
+  }
+});
+
+// "Rapport op maat" (Rapportage): the weekly report's layout over a chosen
+// period, locations and star ratings, mailed with the PDF. Made in the
+// background; the page polls GET for the result. Same rights as Reviews mailen.
+function requireMailRight(req: express.Request, res: express.Response, next: express.NextFunction) {
+  if (hasPermission(res, "mail") || hasPermission(res, "admin")) {
+    next();
+    return;
+  }
+  res.status(403).json({ error: "Je hebt geen toegang tot rapporten mailen." });
+}
+
+app.get("/api/custom-report", requireMailRight, (_req, res) => {
+  res.json(customReportStatus((res.locals.account as Account).username));
+});
+
+app.post("/api/custom-report", requireMailRight, (req, res) => {
+  const username = (res.locals.account as Account).username;
+  try {
+    startCustomReport(username, req.body, () => refreshStoredReviews(2 * 60_000));
+    res.status(202).json(customReportStatus(username));
+  } catch (err) {
+    if (err instanceof MailError) {
+      res.status(400).json({ error: err.message });
+      return;
+    }
+    console.error(err);
+    res.status(500).json({ error: "Het rapport kon niet worden gestart." });
   }
 });
 

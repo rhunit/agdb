@@ -22,7 +22,7 @@ export function renderReportPdf(model: ReportModel): Promise<Buffer> {
   const doc = new PDFDocument({
     size: "A4",
     margins: { top: MARGIN_Y, bottom: MARGIN_Y, left: MARGIN_X, right: MARGIN_X },
-    info: { Title: `Google Reviews weekrapport ${model.periodLabel}`, Author: "Amsterdam Genetics dashboard" },
+    info: { Title: `Google Reviews ${model.glanceTitle.startsWith("De week") ? "weekrapport" : "rapport"} ${model.periodLabel}`, Author: "Amsterdam Genetics dashboard" },
   });
   doc.registerFont("regular", join(FONTS, "DejaVuSans.ttf"));
   doc.registerFont("bold", join(FONTS, "DejaVuSans-Bold.ttf"));
@@ -86,7 +86,7 @@ export function renderReportPdf(model: ReportModel): Promise<Buffer> {
   doc.moveDown(0.6);
 
   // De week in één oogopslag
-  heading("De week in één oogopslag", 13.5, ROW_H * (model.glance.length + 2));
+  heading(model.glanceTitle, 13.5, ROW_H * (model.glance.length + 2));
   const w = width * 0.78;
   const glanceCols = [0.3, 0.07, 0.07, 0.07, 0.07, 0.07, 0.1, 0.1, 0.15].map((f, i) => ({
     label: ["Locatie", "5★", "4★", "3★", "2★", "1★", "Totaal", "Gem.", "5★ %"][i],
@@ -131,7 +131,7 @@ export function renderReportPdf(model: ReportModel): Promise<Buffer> {
 
   heading("Datakwaliteit en vergelijkbaarheid", 13.5, 60);
   text(model.dataQuality);
-  heading("Samen de nieuwe week in", 13.5, 60);
+  heading(model.closingTitle, 13.5, 60);
   text(model.closing);
 
   doc.end();

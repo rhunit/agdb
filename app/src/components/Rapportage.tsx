@@ -18,6 +18,7 @@ import { computePot, formatEur, starCounts, sumStarCounts, totalFromCounts } fro
 import { businessReviewsFor, dateFromReview } from "../lib/reviews";
 import { buildThemeStarBreakdown } from "../lib/reviewPatterns";
 import type { LocationId, Review } from "../types";
+import { CustomReportCard } from "./CustomReportCard";
 import { DateRangeSelector } from "./DateRangeSelector";
 import exportStyles from "./ExportPdfButton.module.css";
 import { WeekReport, type WeekReportData } from "./WeekReport";
@@ -519,6 +520,7 @@ export function Rapportage({
           )}
         </>
       )}
+      {isLive && (can("mail") || can("admin")) && <CustomReportCard />}
     </div>
   );
 }
