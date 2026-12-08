@@ -655,7 +655,16 @@ export function sendReviewMail(input: {
 /** "Rapport op maat" (Rapportage): made and mailed in the background. */
 export interface CustomReportStatus {
   running: boolean;
+  action: "preview" | "send" | null;
   result: { at: string; ok: boolean; period: string; recipients: string[]; sent: number; message: string } | null;
+  /** The last preview, ready to show (see customReportPreviewUrl). */
+  preview: { period: string; key: string } | null;
+  previewError: string | null;
+}
+
+/** The last preview's PDF, for an <iframe> or a new tab. */
+export function customReportPreviewUrl(cacheKey: string): string {
+  return `${API_BASE ?? ""}/api/custom-report/preview.pdf?v=${encodeURIComponent(cacheKey)}`;
 }
 
 export function fetchCustomReportStatus(): Promise<CustomReportStatus | null> {
@@ -663,6 +672,7 @@ export function fetchCustomReportStatus(): Promise<CustomReportStatus | null> {
 }
 
 export function startCustomReport(input: {
+  action: "preview" | "send";
   to: string;
   start: string;
   end: string;

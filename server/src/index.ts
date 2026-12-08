@@ -84,6 +84,7 @@ import {
   scheduleReportMail,
   isTestRunning,
   startTestReport,
+  customReportPreviewPdf,
   customReportStatus,
   startCustomReport,
 } from "./reportMail.js";
@@ -409,10 +410,24 @@ app.get("/api/custom-report", requireMailRight, (_req, res) => {
   res.json(customReportStatus((res.locals.account as Account).username));
 });
 
+// The last preview's PDF, shown on the page (inline) before sending.
+app.get("/api/custom-report/preview.pdf", requireMailRight, (_req, res) => {
+  const preview = customReportPreviewPdf((res.locals.account as Account).username);
+  if (!preview) {
+    res.status(404).json({ error: "Er is geen voorbeeld; maak eerst een voorbeeld." });
+    return;
+  }
+  res.setHeader("Content-Type", "application/pdf");
+  res.setHeader("Content-Disposition", `inline; filename="${preview.filename.replace(/"/g, "")}"`);
+  res.setHeader("Cache-Control", "no-store");
+  res.send(preview.pdf);
+});
+
 app.post("/api/custom-report", requireMailRight, (req, res) => {
   const username = (res.locals.account as Account).username;
   try {
-    startCustomReport(username, req.body, () => refreshStoredReviews(2 * 60_000));
+    const action = req.body?.action === "preview" ? "preview" : "send";
+    startCustomReport(username, req.body, () => refreshStoredReviews(2 * 60_000), action);
     res.status(202).json(customReportStatus(username));
   } catch (err) {
     if (err instanceof MailError) {

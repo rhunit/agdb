@@ -1,11 +1,17 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { LOCATION_TAB_LABEL, VISIBLE_LOCATION_IDS } from "../config";
-import { fetchCustomReportStatus, startCustomReport, type CustomReportStatus } from "../lib/api";
+import {
+  customReportPreviewUrl,
+  fetchCustomReportStatus,
+  startCustomReport,
+  type CustomReportStatus,
+} from "../lib/api";
 import { formatRangeLabel, rangeForPreset, type DateRange } from "../lib/dateRange";
 import type { LocationId } from "../types";
 import { DateRangeSelector } from "./DateRangeSelector";
 import styles from "./UsersPage.module.css";
 import own from "./ReviewMailPage.module.css";
+import card from "./CustomReportCard.module.css";
 
 const ALL_STARS = [5, 4, 3, 2, 1];
 const TO_KEY = "agdb.customReport.to";
@@ -28,21 +34,32 @@ function toggle<T>(list: T[], value: T, on: boolean): T[] {
 }
 
 /** "Rapport op maat": the weekly report (same layout, AI texts, PDF) over a
- * period, locations and star ratings of the user's choosing, mailed to the
- * address(es) filled in. The server makes it in the background; this card
- * polls until the result is in. */
+ * period, locations and star ratings of the user's choosing, first shown as
+ * a preview (the PDF, on the page) and then mailed to the address(es) filled
+ * in — the previewed report itself, unless the selection changed since. The
+ * server makes both in the background; this card polls until they're done. */
 export function CustomReportCard() {
   const [range, setRange] = useState<DateRange>(() => rangeForPreset("7d"));
   const [locations, setLocations] = useState<LocationId[]>(VISIBLE_LOCATION_IDS);
   const [stars, setStars] = useState<number[]>(ALL_STARS);
   const [to, setTo] = useState(readAddress);
   const [status, setStatus] = useState<CustomReportStatus | null>(null);
-  const [starting, setStarting] = useState(false);
+  const [starting, setStarting] = useState<"preview" | "send" | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Only show a result for a report started from this page visit.
+  // Only show a result or preview for one started from this page visit.
   const startedRef = useRef(false);
+  // The selection the shown preview was made for, and a counter so a new
+  // preview of the same selection isn't served from the browser's cache.
+  const [previewedFor, setPreviewedFor] = useState<string | null>(null);
+  const [previewCount, setPreviewCount] = useState(0);
+  const [lastSent, setLastSent] = useState(false);
 
-  const running = starting || (status?.running ?? false);
+  const running = starting !== null || (status?.running ?? false);
+  const action = starting ?? status?.action ?? null;
+  const selectionKey = useMemo(
+    () => JSON.stringify([dayString(range.start), dayString(range.end), [...locations].sort(), [...stars].sort()]),
+    [range, locations, stars],
+  );
 
   useEffect(() => {
     fetchCustomReportStatus().then((s) => {
@@ -62,39 +79,59 @@ export function CustomReportCard() {
     return () => window.clearInterval(timer);
   }, [status?.running]);
 
-  async function send() {
+  async function start(kind: "preview" | "send") {
     setError(null);
     const address = to.trim();
-    if (!address) {
-      setError("Vul een e-mailadres in.");
-      return;
+    if (kind === "send") {
+      if (!address) {
+        setError("Vul een e-mailadres in.");
+        return;
+      }
+      const previewed = previewedFor === selectionKey && status?.preview;
+      if (
+        !window.confirm(
+          `Rapport over ${formatRangeLabel(range)} versturen naar ${address}?` +
+            (previewed ? "" : "\n\nJe hebt van deze selectie nog geen voorbeeld bekeken."),
+        )
+      ) {
+        return;
+      }
+      try {
+        localStorage.setItem(TO_KEY, address);
+      } catch {
+        // Not remembered; fine.
+      }
     }
-    if (!window.confirm(`Rapport over ${formatRangeLabel(range)} versturen naar ${address}?`)) return;
-    try {
-      localStorage.setItem(TO_KEY, address);
-    } catch {
-      // Not remembered; fine.
-    }
-    setStarting(true);
+    setStarting(kind);
+    setLastSent(kind === "send");
     const result = await startCustomReport({
+      action: kind,
       to: address,
       start: dayString(range.start),
       end: dayString(range.end),
       locations,
       stars,
     });
-    setStarting(false);
+    setStarting(null);
     if (!result.ok) {
       setError(result.error);
       return;
     }
     startedRef.current = true;
+    if (kind === "preview") {
+      setPreviewedFor(selectionKey);
+      setPreviewCount((n) => n + 1);
+    }
     setStatus(result.data);
   }
 
   const noLocations = locations.length === 0;
   const noStars = stars.length === 0;
-  const result = startedRef.current && !status?.running ? status?.result : null;
+  const done = startedRef.current && !status?.running;
+  const result = done && lastSent ? status?.result : null;
+  const preview = done && previewedFor !== null ? status?.preview : null;
+  const previewCurrent = preview && previewedFor === selectionKey;
+  const previewUrl = preview ? customReportPreviewUrl(`${preview.key}|${previewCount}`) : null;
 
   return (
     <div className={styles.card} data-print-hide>
@@ -177,13 +214,23 @@ export function CustomReportCard() {
             placeholder="naam@voorbeeld.nl (meerdere: scheiden met een komma)"
             onChange={(e) => setTo(e.target.value)}
           />
+        </div>
+        <div className={card.actions}>
+          <button
+            type="button"
+            className={styles.secondary}
+            disabled={running || noLocations || noStars}
+            onClick={() => start("preview")}
+          >
+            {action === "preview" ? "Voorbeeld maken..." : "Voorbeeld bekijken"}
+          </button>
           <button
             type="button"
             className={styles.primary}
             disabled={running || noLocations || noStars}
-            onClick={send}
+            onClick={() => start("send")}
           >
-            {running ? "Rapport maken..." : "Rapport versturen"}
+            {action === "send" ? "Versturen..." : "Rapport versturen"}
           </button>
         </div>
         {(noLocations || noStars) && (
@@ -191,10 +238,33 @@ export function CustomReportCard() {
         )}
       </div>
 
-      {running && !starting && (
+      {running && starting === null && (
         <div className={styles.hint} role="status">
-          Het rapport wordt gemaakt en verstuurd. Dat duurt meestal een halve tot een hele minuut; je kunt
-          ondertussen gewoon verder.
+          {action === "preview"
+            ? "Het voorbeeld wordt gemaakt. Dat duurt meestal een halve tot een hele minuut."
+            : "Het rapport wordt verstuurd. Is het net als voorbeeld gemaakt, dan gaat precies dat rapport de deur uit; anders wordt het eerst gemaakt (een halve tot een hele minuut)."}
+        </div>
+      )}
+      {done && previewedFor !== null && status?.previewError && !lastSent && (
+        <div className={styles.error} role="status">
+          {status.previewError}
+        </div>
+      )}
+      {preview && previewUrl && (
+        <div className={card.preview}>
+          <div className={card.previewHead}>
+            <span className={styles.label}>Voorbeeld · {preview.period}</span>
+            <a href={previewUrl} target="_blank" rel="noreferrer" className={own.link}>
+              Open in nieuw tabblad
+            </a>
+          </div>
+          {!previewCurrent && (
+            <div className={styles.error} role="status">
+              De selectie is gewijzigd sinds dit voorbeeld. Maak een nieuw voorbeeld, of verstuur direct: dan
+              wordt het rapport opnieuw gemaakt.
+            </div>
+          )}
+          <iframe className={card.frame} src={previewUrl} title="Voorbeeld van het rapport" />
         </div>
       )}
       {error && (

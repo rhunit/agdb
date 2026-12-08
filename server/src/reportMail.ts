@@ -228,12 +228,14 @@ export async function sendReport(
   sendDay: string = amsterdamDay(new Date()),
   /** "Rapport op maat": chosen locations and star ratings, no month standing. */
   custom?: CustomSelection,
+  /** An already built report (the preview the user looked at) to send as is. */
+  prebuilt?: { html: string; pdf: Buffer },
 ): Promise<ReportMailResult> {
   const label = formatPeriod(period);
   const result: ReportMailResult = { at: new Date().toISOString(), ok: false, period: label, recipients, sent: 0, message: "", test };
   try {
     if (recipients.length === 0) throw new MailError("Geen ontvangers ingesteld.");
-    const { html, pdf } = await buildReport(period, getReviews, sendDay, custom);
+    const { html, pdf } = prebuilt ?? (await buildReport(period, getReviews, sendDay, custom));
     const kind = custom ? "rapport" : "weekrapport";
     const subject = `${test ? "[Test] " : ""}Google Reviews ${kind} ${label}`;
     const filename = `Google Reviews ${kind} ${label}.pdf`;
@@ -337,20 +339,64 @@ export interface CustomSelection {
   stars: number[];
 }
 
-export interface CustomReportStatus {
-  running: boolean;
-  result: ReportMailResult | null;
+interface BuiltReport {
+  key: string;
+  period: ReportPeriod;
+  html: string;
+  pdf: Buffer;
 }
 
-/** Per user: the report being made, or the last one's result. */
-const customJobs = new Map<string, CustomReportStatus>();
+interface CustomJob {
+  running: "preview" | "send" | null;
+  /** The last send's result. */
+  result: ReportMailResult | null;
+  /** The last preview, sent as is when the selection hasn't changed. */
+  preview: BuiltReport | null;
+  previewError: string | null;
+}
+
+export interface CustomReportStatus {
+  running: boolean;
+  action: "preview" | "send" | null;
+  result: ReportMailResult | null;
+  /** "20 t/m 29 november 2026" when a preview is ready. */
+  preview: { period: string; key: string } | null;
+  previewError: string | null;
+}
+
+/** Per user: the report being made, the last preview and the last result. */
+const customJobs = new Map<string, CustomJob>();
+
+function job(username: string): CustomJob {
+  return customJobs.get(username) ?? { running: null, result: null, preview: null, previewError: null };
+}
 
 export function customReportStatus(username: string): CustomReportStatus {
-  return customJobs.get(username) ?? { running: false, result: null };
+  const j = job(username);
+  return {
+    running: j.running !== null,
+    action: j.running,
+    result: j.result,
+    preview: j.preview ? { period: formatPeriod(j.preview.period), key: j.preview.key } : null,
+    previewError: j.previewError,
+  };
+}
+
+/** The PDF of the user's last preview, for showing on the page. */
+export function customReportPreviewPdf(username: string): { pdf: Buffer; filename: string } | null {
+  const p = job(username).preview;
+  return p ? { pdf: p.pdf, filename: `Google Reviews rapport ${formatPeriod(p.period)}.pdf` } : null;
+}
+
+function selectionKey(period: ReportPeriod, selection: CustomSelection): string {
+  return JSON.stringify([period.start, period.end, [...selection.locations].sort(), [...selection.stars].sort()]);
 }
 
 /** Checks the request; throws a MailError with a Dutch message when it's off. */
-export function validateCustomReport(input: unknown): { period: ReportPeriod; selection: CustomSelection; recipients: string[] } {
+export function validateCustomReport(
+  input: unknown,
+  needRecipients = true,
+): { period: ReportPeriod; selection: CustomSelection; recipients: string[] } {
   const raw = (input ?? {}) as { start?: unknown; end?: unknown; locations?: unknown; stars?: unknown; to?: unknown };
   const day = /^\d{4}-\d{2}-\d{2}$/;
   if (typeof raw.start !== "string" || typeof raw.end !== "string" || !day.test(raw.start) || !day.test(raw.end) || raw.start > raw.end) {
@@ -365,27 +411,47 @@ export function validateCustomReport(input: unknown): { period: ReportPeriod; se
     : [];
   if (locations.length === 0) throw new MailError("Kies minstens één locatie.");
   if (stars.length === 0) throw new MailError("Kies minstens één aantal sterren.");
-  const recipients = parseRecipients(String(raw.to ?? ""));
-  if (recipients.length === 0) throw new MailError("Vul een e-mailadres in.");
+  const recipients = needRecipients ? parseRecipients(String(raw.to ?? "")) : [];
+  if (needRecipients && recipients.length === 0) throw new MailError("Vul een e-mailadres in.");
   return { period: { start: raw.start, end: raw.end }, selection: { locations, stars }, recipients };
 }
 
-/** Builds and mails the report in the background (AI texts and the PDF take
- * longer than Northflank waits for an answer); the page polls the status. */
-export function startCustomReport(username: string, input: unknown, getReviews: ReviewSource): void {
-  if (!isMailConfigured()) throw new MailError("Mailen is nog niet ingesteld (RESEND_API_KEY ontbreekt).");
-  const { period, selection, recipients } = validateCustomReport(input);
-  if (customReportStatus(username).running) throw new MailError("Je rapport wordt nog gemaakt; wacht even tot dat klaar is.");
+/** Makes a preview, or sends the report, in the background (the AI texts and
+ * the PDF take longer than Northflank waits for an answer); the page polls
+ * the status. Sending the selection that was just previewed sends exactly
+ * that preview, AI texts included. */
+export function startCustomReport(
+  username: string,
+  input: unknown,
+  getReviews: ReviewSource,
+  action: "preview" | "send" = "send",
+): void {
+  if (action === "send" && !isMailConfigured()) throw new MailError("Mailen is nog niet ingesteld (RESEND_API_KEY ontbreekt).");
+  const { period, selection, recipients } = validateCustomReport(input, action === "send");
+  const current = job(username);
+  if (current.running) throw new MailError("Je rapport wordt nog gemaakt; wacht even tot dat klaar is.");
   if (testRunning || running || [...customJobs.values()].some((j) => j.running)) {
     throw new MailError("Er wordt al een ander rapport gemaakt; probeer het over een minuut opnieuw.");
   }
-  customJobs.set(username, { running: true, result: null });
-  void sendReport(period, recipients, getReviews, false, amsterdamDay(new Date()), selection)
-    .then((result) => customJobs.set(username, { running: false, result }))
+  const key = selectionKey(period, selection);
+  customJobs.set(username, { ...current, running: action, ...(action === "preview" ? { preview: null, previewError: null } : {}) });
+  const update = (changes: Partial<CustomJob>) => customJobs.set(username, { ...job(username), running: null, ...changes });
+
+  if (action === "preview") {
+    void buildReport(period, getReviews, amsterdamDay(new Date()), selection)
+      .then(({ html, pdf }) => update({ preview: { key, period, html, pdf } }))
+      .catch((err) => {
+        console.error("custom report preview failed:", err);
+        update({ previewError: "Het voorbeeld kon niet worden gemaakt." });
+      });
+    return;
+  }
+  const prebuilt = current.preview?.key === key ? current.preview : undefined;
+  void sendReport(period, recipients, getReviews, false, amsterdamDay(new Date()), selection, prebuilt)
+    .then((result) => update({ result }))
     .catch((err) => {
       console.error("custom report failed:", err);
-      customJobs.set(username, {
-        running: false,
+      update({
         result: { at: new Date().toISOString(), ok: false, period: formatPeriod(period), recipients, sent: 0, message: "Er ging iets mis bij het maken van het rapport.", test: false },
       });
     });
