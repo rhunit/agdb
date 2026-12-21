@@ -126,19 +126,19 @@ export function buildReviewMail(
     lines.push(`… en nog ${count - MAX_REVIEWS} review(s). Kies een kleiner tijdvak voor de volledige lijst.`, "");
   }
   lines.push("—", "Verstuurd vanuit het Amsterdam Genetics dashboard.");
-  const recipientsLine = shownRecipients.length > 1 ? `Deze mail is verstuurd naar: ${shownRecipients.join(", ")}` : "";
+  const recipientsLine = shownRecipients.length > 1 ? `Verstuurd naar: ${shownRecipients.join(", ")}` : "";
   const body = lines.join("\n");
 
   return {
     subject: `${test ? "[Test] " : ""}Reviews ${periodLabel} · ${starLabel}`,
-    text: recipientsLine ? `${body}\n\n${recipientsLine}` : body,
+    text: recipientsLine ? `${body}\n${recipientsLine}` : body,
     // The same text, with the list of recipients in small print below it.
     html:
       `<!doctype html><html lang="nl"><head><meta charset="utf-8"></head>` +
       `<body style="margin:0;padding:16px;background:#ffffff;color:#111111;">` +
       `<div style="white-space:pre-wrap;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;">${escapeHtml(body)}</div>` +
       (recipientsLine
-        ? `<p style="margin:20px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.4;color:#777777;">${escapeHtml(recipientsLine)}</p>`
+        ? `<p style="margin:2px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.4;color:#777777;">${escapeHtml(recipientsLine)}</p>`
         : "") +
       `</body></html>`,
     count,
