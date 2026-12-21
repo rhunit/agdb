@@ -379,7 +379,7 @@ app.post("/api/review-mail", (req, res, next) => {
     const selection = validateSelection(req.body, available);
     const all = await refreshStoredReviews(2 * 60_000);
     const message = cleanMessage(req.body?.message);
-    const result = await sendReviewMail(req.body?.to, selection, all, req.body?.test === true, message);
+    const result = await sendReviewMail(req.body?.to, selection, all, req.body?.test === true, message, req.body?.shownTo);
     if (result.sent.length === 0) {
       res.status(502).json({ error: result.failed[0]?.replace(/^[^:]+: /, "") ?? "Versturen mislukt." });
       return;

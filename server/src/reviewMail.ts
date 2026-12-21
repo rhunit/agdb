@@ -81,6 +81,9 @@ export function buildReviewMail(
   test: boolean,
   /** Optional text of the sender's own, placed above the reviews. */
   message = "",
+  /** Everyone the mail goes to: with two or more, listed at the bottom
+   * (small, in the HTML version) so each manager sees who else got it. */
+  shownRecipients: string[] = [],
 ) {
   const { period, locations, stars: starList } = selection;
   const inRange = (r: BusinessReview) => {
@@ -123,12 +126,37 @@ export function buildReviewMail(
     lines.push(`… en nog ${count - MAX_REVIEWS} review(s). Kies een kleiner tijdvak voor de volledige lijst.`, "");
   }
   lines.push("—", "Verstuurd vanuit het Amsterdam Genetics dashboard.");
+  const recipientsLine = shownRecipients.length > 1 ? `Deze mail is verstuurd naar: ${shownRecipients.join(", ")}` : "";
+  const body = lines.join("\n");
 
   return {
     subject: `${test ? "[Test] " : ""}Reviews ${periodLabel} · ${starLabel}`,
-    text: lines.join("\n"),
+    text: recipientsLine ? `${body}\n\n${recipientsLine}` : body,
+    // The same text, with the list of recipients in small print below it.
+    html:
+      `<!doctype html><html lang="nl"><head><meta charset="utf-8"></head>` +
+      `<body style="margin:0;padding:16px;background:#ffffff;color:#111111;">` +
+      `<div style="white-space:pre-wrap;font-family:Arial,Helvetica,sans-serif;font-size:14px;line-height:1.5;">${escapeHtml(body)}</div>` +
+      (recipientsLine
+        ? `<p style="margin:20px 0 0;font-family:Arial,Helvetica,sans-serif;font-size:11px;line-height:1.4;color:#777777;">${escapeHtml(recipientsLine)}</p>`
+        : "") +
+      `</body></html>`,
     count,
   };
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+/** The addresses to list in a test mail: what's in the "Naar" field, so the
+ * test shows the real mail's list. Anything unusable there just isn't shown. */
+function shownForTest(input: unknown): string[] {
+  try {
+    return parseRecipients(input, 10);
+  } catch {
+    return [];
+  }
 }
 
 /** Mails the selection to each recipient (one mail each). */
@@ -138,15 +166,17 @@ export async function sendReviewMail(
   all: AllBusinessReviews,
   test: boolean,
   message = "",
+  /** For a test: the "Naar" field, listed at the bottom as in the real mail. */
+  shownTo: unknown = undefined,
 ): Promise<{ count: number; sent: string[]; failed: string[] }> {
   const recipients = parseRecipients(to, 10);
   if (recipients.length === 0) throw new MailError("Vul een e-mailadres in.");
-  const mail = buildReviewMail(selection, all, test, message);
+  const mail = buildReviewMail(selection, all, test, message, test ? shownForTest(shownTo) : recipients);
   const sent: string[] = [];
   const failed: string[] = [];
   for (const r of recipients) {
     try {
-      await sendEmail({ to: r, subject: mail.subject, text: mail.text, replyTo: REPLY_TO });
+      await sendEmail({ to: r, subject: mail.subject, text: mail.text, html: mail.html, replyTo: REPLY_TO });
       sent.push(r);
     } catch (err) {
       failed.push(`${r}: ${(err as Error).message}`);

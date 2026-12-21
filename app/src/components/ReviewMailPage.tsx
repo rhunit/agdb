@@ -101,6 +101,7 @@ export function ReviewMailPage({ reviewsByLocation, loading, failed }: ReviewMai
       stars,
       test,
       message: note,
+      shownTo: test ? to : undefined,
     });
     setBusy(null);
     if (!result.ok) {
@@ -272,7 +273,10 @@ export function ReviewMailPage({ reviewsByLocation, loading, failed }: ReviewMai
               {busy === "send" ? "Versturen..." : "Versturen"}
             </button>
           </div>
-          <span className={styles.help}>De reviews staan als tekst in de mail zelf, zonder bijlage.</span>
+          <span className={styles.help}>
+            De reviews staan als tekst in de mail zelf, zonder bijlage. Bij meerdere adressen staan ze allemaal
+            klein onderaan de mail.
+          </span>
         </div>
 
         <div className={styles.field}>
@@ -297,7 +301,10 @@ export function ReviewMailPage({ reviewsByLocation, loading, failed }: ReviewMai
               {busy === "test" ? "Versturen..." : "Stuur test"}
             </button>
           </div>
-          <span className={styles.help}>Dezelfde mail, met [Test] in het onderwerp, alleen naar dit adres.</span>
+          <span className={styles.help}>
+            Dezelfde mail, met [Test] in het onderwerp, alleen naar dit adres. Onderaan staan de adressen uit
+            &quot;Naar&quot;, zoals in de echte mail.
+          </span>
         </div>
 
         {message && (

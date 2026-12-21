@@ -648,6 +648,8 @@ export function sendReviewMail(input: {
   test: boolean;
   /** Optional text at the top of the mail. */
   message?: string;
+  /** For a test: the "Naar" field, listed at the bottom as in the real mail. */
+  shownTo?: string;
 }) {
   return sendJson<{ count: number; sent: string[]; failed: string[] }>("POST", "/api/review-mail", input, 180_000);
 }
