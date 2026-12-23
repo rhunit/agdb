@@ -1,3 +1,4 @@
+import { raiseAlert, clearAlert } from "./alerts.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -314,6 +315,8 @@ export async function tick(getReviews: ReviewSource, now = new Date()): Promise<
     // every few minutes forever.
     const attempts = result.sent > 0 ? 0 : latest.attempts + 1;
     const done = result.sent > 0 || attempts >= MAX_ATTEMPTS;
+    if (result.ok) clearAlert("report");
+    else raiseAlert("report", "Het weekrapport is niet (helemaal) verstuurd", result.message || "Onbekende fout.");
     writeSettings({
       ...latest,
       lastResult: result,

@@ -12,6 +12,7 @@ import {
 } from "./googleBusinessReviews.js";
 import { getAuthorizedClient } from "./googleAuth.js";
 import { diffAndRecordReviews, missingReviewIds } from "./reviewHistoryStore.js";
+import { clearAlert, raiseAlert } from "./alerts.js";
 
 // Every review of every location, kept by the server itself (in memory and
 // on the persistent volume) instead of fetched from Google on every page
@@ -118,6 +119,7 @@ async function checkMissingReviews(
 async function fullRefresh(): Promise<void> {
   const auth = getAuthorizedClient();
   const locations = (await listLocations(auth)).filter((l) => l.internalId);
+  const failed: string[] = [];
   for (const loc of locations) {
     const id = loc.internalId as InternalLocationId;
     try {
@@ -129,8 +131,10 @@ async function fullRefresh(): Promise<void> {
       if (!complete) console.warn(`review store: ${id} full fetch incomplete (${reviews.length})`);
     } catch (err) {
       console.error(`review store: full fetch failed for ${id}:`, (err as Error).message);
+      failed.push(`${id}: ${(err as Error).message}`);
     }
   }
+  reportFetchProblems(failed);
   state.lastFullAt = new Date().toISOString();
   state.lastIncrementalAt = state.lastFullAt;
   scheduleSave();
@@ -145,6 +149,7 @@ async function incrementalRefresh(): Promise<void> {
   const auth = getAuthorizedClient();
   const locations = (await listLocations(auth)).filter((l) => l.internalId);
   let changedTotal = 0;
+  const failed: string[] = [];
   for (const loc of locations) {
     const id = loc.internalId as InternalLocationId;
     const current = state.data.reviews[id];
@@ -187,13 +192,30 @@ async function incrementalRefresh(): Promise<void> {
       }
     } catch (err) {
       console.error(`review store: update failed for ${id}:`, (err as Error).message);
+      failed.push(`${id}: ${(err as Error).message}`);
     }
   }
+  reportFetchProblems(failed);
   state.lastIncrementalAt = new Date().toISOString();
   if (changedTotal > 0) {
     scheduleSave();
     console.log(`review store: ${changedTotal} new or changed review(s)`);
   }
+}
+
+/** A mail when reviews can't be fetched (see ./alerts), cleared once a
+ * round works again. */
+function reportFetchProblems(failed: string[]): void {
+  if (failed.length === 0) {
+    clearAlert("reviews");
+    return;
+  }
+  raiseAlert(
+    "reviews",
+    "Reviews kunnen niet (allemaal) worden opgehaald bij Google",
+    "Het ophalen van reviews via Google Business Profile mislukt. Het dashboard toont de laatst opgehaalde reviews; nieuwe reviews komen er pas bij als dit is opgelost.\n\n" +
+      failed.map((f) => f.replace(/\s+/g, " ").slice(0, 300)).join("\n"),
+  );
 }
 
 // ---- Public ----
@@ -278,6 +300,7 @@ export function scheduleReviewStore(): void {
       }
     } catch (err) {
       console.error("review store: scheduled refresh failed:", (err as Error).message);
+      reportFetchProblems([(err as Error).message]);
     }
   };
   setTimeout(() => void tick(), 60_000);

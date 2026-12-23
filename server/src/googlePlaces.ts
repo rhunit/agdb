@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { InternalLocationId } from "./googleBusinessProfile.js";
+import { clearAlert, raiseAlert } from "./alerts.js";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const DATA_DIR = join(__dirname, "..", ".data");
@@ -222,13 +223,26 @@ export async function getAllPlacesSummaries(): Promise<
   );
 
   const out: Partial<Record<InternalLocationId, PlaceSummary>> = {};
-  for (const result of settled) {
+  const failed: string[] = [];
+  settled.forEach((result, i) => {
     if (result.status === "fulfilled") {
       const [id, summary] = result.value;
       out[id] = summary;
     } else {
       console.error("getAllPlacesSummaries: one location failed:", result.reason);
+      failed.push(`${ACTIVE_LOCATIONS[i]}: ${String((result.reason as Error)?.message ?? result.reason).replace(/\s+/g, " ").slice(0, 300)}`);
     }
+  });
+  if (failed.length > 0) {
+    raiseAlert(
+      "places",
+      `Google Places geeft geen gegevens (${failed.length} van ${ACTIVE_LOCATIONS.length} locaties)`,
+      "De officiële gemiddelde score per locatie komt van de Google Places API. Die weigert nu verzoeken; het dashboard rekent in de tussentijd met de eigen opgeslagen reviews. " +
+        "Controleer in Google Cloud Console de betaalgegevens (Billing), of Places API (New) aanstaat, en de beperkingen op de API-sleutel.\n\n" +
+        failed.join("\n"),
+    );
+  } else {
+    clearAlert("places");
   }
   return out;
 }
