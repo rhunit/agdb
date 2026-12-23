@@ -122,6 +122,10 @@ const recentDrafts: Record<"positive" | "critical", string[]> = { positive: [], 
  * products themselves. */
 const STAR_RETRIES = 2;
 
+/** "Een geweldige tijd" (and its English forms) is never written in a reply;
+ * see the instructions for what replaces it. */
+export const GREAT_TIME = /\bgeweldige\s+tijd\b|\b(?:great|amazing|wonderful|fantastic)\s+time\b/i;
+
 function ratingGuidance(rating: number): string {
   if (rating <= 3) {
     return `Deze review heeft ${rating} ${rating === 1 ? "ster" : "sterren"} van de 5: een kritische review. Volg de regels voor 1-3 sterren. Bedank voor de feedback, niet voor de sterren of "de beoordeling" alsof het een compliment is, en noem geen ander aantal sterren dan ${rating}.`;
@@ -243,6 +247,7 @@ Controleer:
 - Taal: volg de opgegeven taal van de reactie. Engels betekent de hele reactie in het Engels, zonder een enkel Nederlands woord (ook niet in de uitnodiging om terug te komen of de afsluiting). Nederlands betekent de hele reactie in het Nederlands.
 - Sterren: noemt de reactie een ander aantal sterren dan de review heeft (bijvoorbeeld "bedankt voor je 5-sterren beoordeling" bij een review van 1 ster)? Corrigeer dat. Bij 1-3 sterren wordt bedankt voor de feedback, niet voor de sterren of "de mooie beoordeling". Alleen "we streven naar een 5-sterren ervaring" mag altijd.
 - Spelling en grammatica: foutloos. Schrijf "[aantal]-sterren review", "[aantal]-sterren beoordeling" en "5-sterren ervaring" (koppelteken, dan een spatie). Schrijf "super" los: "super bedankt". Gebruik niet het woord "prachtig".
+- "Geweldige tijd": schrijft de reactie dat iemand "een geweldige tijd" had (of in het Engels "a great/amazing/wonderful/fantastic time")? Vervang dat door bijvoorbeeld "een 5-sterren ervaring", "een Michelin-ervaring" of "de ultieme ervaring" (Engels: "a 5-star experience", "a Michelin-star experience", "the ultimate experience").
 - Herhaalt of parafraseert de reactie wat de reviewer schreef ("Wat fijn om te horen dat…", "Wat goed om te lezen dat…")? Herschrijf die zin tot een eigen reactie.
 - Producten: noemt de reactie wiet, hasj, weed, hash of cannabis? Vervang dat door "onze producten" (in een Engelse reactie "our products"; een soortnaam zoals Super Silver Haze mag blijven).
 - Emoji: alleen het groene hartje 💚 aan het eind; haal elke andere emoji weg.
@@ -320,6 +325,15 @@ export async function generateReplyDraft(req: ReplyDraftRequest): Promise<string
     if (mentionsWrongRating(draft, req.rating)) {
       if (attempt < STAR_RETRIES) continue;
       throw new Error("Het concept noemde steeds een verkeerd aantal sterren. Probeer het opnieuw.");
+    }
+    if (GREAT_TIME.test(draft)) {
+      if (attempt < STAR_RETRIES) continue;
+      // Last resort after the retries: swap the phrase itself.
+      draft = draft
+        .replace(/\been\s+geweldige\s+tijd\b/gi, "een 5-sterren ervaring")
+        .replace(/\bgeweldige\s+tijd\b/gi, "5-sterren ervaring")
+        .replace(/\ba\s+(?:great|amazing|wonderful|fantastic)\s+time\b/gi, "a 5-star experience")
+        .replace(/\b(?:great|amazing|wonderful|fantastic)\s+time\b/gi, "5-star experience");
     }
     if (PRODUCT_WORDS.test(draft)) {
       if (attempt < STAR_RETRIES) continue;
