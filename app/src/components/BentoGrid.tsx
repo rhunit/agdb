@@ -97,8 +97,12 @@ export function BentoGrid({
 
       <div className={`${styles.tile} ${styles.ratio}`}>
         <div className={styles.label}>REACTIERATIO 1–2★</div>
-        <div className={styles.value}>{formatDutchInt(criticalResponseRatio)}%</div>
-        {openCriticalReviews.length === 0 ? (
+        <div className={styles.value}>
+          {criticalCount === 0 ? "—" : `${formatDutchInt(criticalResponseRatio)}%`}
+        </div>
+        {criticalCount === 0 ? (
+          <div className={styles.deltaMuted}>Geen 1–2★ reviews in deze periode</div>
+        ) : openCriticalReviews.length === 0 ? (
           <div className={styles.deltaMuted}>Alles beantwoord</div>
         ) : (
           <>

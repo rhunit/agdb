@@ -121,16 +121,28 @@ export function useDashboardData(
     // something scoped to the selected period — there's no "average
     // score in March" concept to show here, just the real published
     // number. Falls back to an all-time mock average with no live source.
-    const liveRatings = livePlaces
-      ? locations
-          .map((id) => livePlaces[id])
-          .filter((p): p is LivePlaceSummary => Boolean(p && p.rating !== null))
-      : [];
-    const avgScoreIsLive = livePlaces != null && liveRatings.length > 0;
+    // Per location: Google's own rating via Places when it has one; when
+    // Places gave nothing for a location (a lookup that failed, as once
+    // for Almere, showing 0,0), the average over every stored review from
+    // Business Profile — the same reviews Google averages.
+    const liveRatings = locations
+      .map((id) => {
+        const place = livePlaces?.[id];
+        if (place && place.rating !== null && place.userRatingCount > 0) {
+          return { rating: place.rating, count: place.userRatingCount };
+        }
+        const stored = allBusinessReviews?.[id]?.filter((r) => r.rating >= 1 && r.rating <= 5);
+        if (stored && stored.length > 0) {
+          return { rating: stored.reduce((sum, r) => sum + r.rating, 0) / stored.length, count: stored.length };
+        }
+        return null;
+      })
+      .filter((r): r is { rating: number; count: number } => r !== null);
+    const avgScoreIsLive = liveRatings.length > 0;
 
     const avgScore = avgScoreIsLive
-      ? liveRatings.reduce((sum, p) => sum + p.rating! * p.userRatingCount, 0) /
-        liveRatings.reduce((sum, p) => sum + p.userRatingCount, 0)
+      ? liveRatings.reduce((sum, r) => sum + r.rating * r.count, 0) /
+        liveRatings.reduce((sum, r) => sum + r.count, 0)
       : (() => {
           const mockAll = REVIEWS.filter((r) => locationSet.has(r.location));
           return mockAll.length > 0
@@ -138,10 +150,7 @@ export function useDashboardData(
             : 0;
         })();
 
-    const avgScoreReviewCount = liveRatings.reduce(
-      (sum, p) => sum + p.userRatingCount,
-      0,
-    );
+    const avgScoreReviewCount = liveRatings.reduce((sum, r) => sum + r.count, 0);
 
     const previousAvgScore =
       locations.reduce((sum, id) => sum + PREVIOUS_WEEK_AVG_SCORE[id], 0) /
