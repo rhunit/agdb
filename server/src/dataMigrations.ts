@@ -1,3 +1,4 @@
+import { saveNotice } from "./noticeStore.js";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -65,6 +66,23 @@ function addMentionTerms(add: { term: string; alertsFeedUrl: string; alertsOnly:
 const FEED = "https://www.google.nl/alerts/feeds/05724818571195403781";
 
 const MIGRATIONS: { id: string; run: () => void }[] = [
+  // Google Cloud billing stopped the Places API (the official average
+  // score): a notice for everyone until it's fixed; an admin switches it
+  // off under Instellingen.
+  {
+    id: "notice-places-billing-2026-12",
+    run: () => {
+      saveNotice(
+        {
+          title: "Tijdelijk kloppen niet alle gegevens",
+          description:
+            "Door een probleem bij Google kan het zijn dat op dit moment niet alle informatie klopt, zoals de gemiddelde score. In de tussentijd berekenen we de gemiddelde score zelf uit alle reviews die het dashboard heeft opgeslagen. We lossen dit zo snel mogelijk op.",
+          active: true,
+        },
+        "systeem",
+      );
+    },
+  },
   // Coffeeshop Sloterdijk's internal id was the historical "oost".
   { id: "rename-location-oost-to-sloterdijk", run: () => renameLocation("oost", "sloterdijk") },
   // Boerejongens West's internal id was the historical "depijp".
