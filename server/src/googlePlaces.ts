@@ -143,8 +143,10 @@ async function getPlaceDetails(placeId: string): Promise<PlaceSummary> {
   if (!res.ok) {
     throw new Error(`Place details failed: ${res.status} ${await res.text()}`);
   }
-  const data = (await res.json()) as PlaceDetailsResponse;
+  return toSummary((await res.json()) as PlaceDetailsResponse);
+}
 
+function toSummary(data: PlaceDetailsResponse): PlaceSummary {
   const reviews: PlaceReview[] = (data.reviews ?? []).map((r) => ({
     authorName: r.authorAttribution?.displayName ?? "Anoniem",
     rating: r.rating ?? 0,
@@ -174,13 +176,48 @@ async function getPlaceDetails(placeId: string): Promise<PlaceSummary> {
 // take down live data for every other location that resolved fine. A
 // location that failed is just absent from the result, same as a
 // location nobody has set up a query for.
+/** Second way to a location's rating: the text search itself can return
+ * rating, count and reviews. Used when the details call for the cached
+ * place id is refused — as it was for Almere (403 PERMISSION_DENIED) —
+ * and it refreshes that cached id with what the search finds now. */
+async function searchPlaceSummary(locationId: InternalLocationId): Promise<PlaceSummary> {
+  const query = SEARCH_QUERIES[locationId];
+  if (!query) throw new Error(`No verified Places query configured for "${locationId}"`);
+  const res = await fetch("https://places.googleapis.com/v1/places:searchText", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      "X-Goog-Api-Key": requireApiKey(),
+      "X-Goog-FieldMask": "places.id,places.rating,places.userRatingCount,places.reviews",
+    },
+    body: JSON.stringify({ textQuery: query }),
+  });
+  if (!res.ok) {
+    throw new Error(`Places text search failed: ${res.status} ${await res.text()}`);
+  }
+  const data = (await res.json()) as { places?: (PlaceDetailsResponse & { id: string })[] };
+  const place = data.places?.[0];
+  if (!place) throw new Error(`No place found for "${query}"`);
+  const cache = loadCache();
+  if (cache[locationId]?.placeId !== place.id) {
+    cache[locationId] = { placeId: place.id, resolvedAt: new Date().toISOString() };
+    saveCache(cache);
+  }
+  return toSummary(place);
+}
+
 export async function getAllPlacesSummaries(): Promise<
   Partial<Record<InternalLocationId, PlaceSummary>>
 > {
   const settled = await Promise.allSettled(
     ACTIVE_LOCATIONS.map(async (id) => {
-      const placeId = await resolvePlaceId(id);
-      return [id, await getPlaceDetails(placeId)] as const;
+      try {
+        const placeId = await resolvePlaceId(id);
+        return [id, await getPlaceDetails(placeId)] as const;
+      } catch (err) {
+        console.warn(`places: details for ${id} failed, trying text search:`, (err as Error).message.split("\n")[0]);
+        return [id, await searchPlaceSummary(id)] as const;
+      }
     }),
   );
 
