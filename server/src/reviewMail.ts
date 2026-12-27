@@ -1,3 +1,4 @@
+import { splitReviewText } from "./reviewText.js";
 import type { AllBusinessReviews, BusinessReview } from "./googleBusinessReviews.js";
 import { MailError, parseRecipients, sendEmail } from "./mailer.js";
 import { amsterdamDay, formatPeriod, REPORT_LOCATIONS, type ReportPeriod } from "./reportContent.js";
@@ -19,9 +20,6 @@ const REPLY_TO = process.env.REVIEW_MAIL_REPLY_TO ?? "warehouse@amsterdamgenetic
 /** Only this many reviews go into one mail; the rest is summed up as "… en N meer". */
 const MAX_REVIEWS = 500;
 
-const TRANSLATED =
-  /^\((?:Translated by Google|Vertaald door Google)\)\s*([\s\S]*?)\s*\((?:Original|Origineel)\)\s*([\s\S]*)$/i;
-
 function stars(n: number): string {
   return "★".repeat(n) + "☆".repeat(5 - n);
 }
@@ -42,12 +40,12 @@ function dutchDateTime(iso: string): string {
 function reviewLines(r: BusinessReview): string[] {
   const out = [`${stars(r.rating)}  ${r.reviewer}${r.createTime ? ` · ${dutchDateTime(r.createTime)}` : ""}`];
   const text = r.text.trim();
-  const m = text.match(TRANSLATED);
+  const { original, translation } = splitReviewText(text);
   if (!text) out.push("(geen tekst, alleen sterren)");
-  else if (m) {
-    out.push(m[2].trim());
-    if (m[1].trim()) out.push(`(Vertaling door Google: ${m[1].trim()})`);
-  } else out.push(text);
+  else {
+    out.push(original);
+    if (translation) out.push(`(Vertaling door Google: ${translation})`);
+  }
   if (r.responded && r.replyText) out.push(`Jullie antwoord: ${r.replyText.trim()}`);
   return out;
 }

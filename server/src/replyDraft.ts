@@ -1,3 +1,4 @@
+import { splitReviewText } from "./reviewText.js";
 import type { InternalLocationId } from "./googleBusinessProfile.js";
 import { getOpenAiClient, isOpenAiConfigured } from "./openaiClient.js";
 import { LOCATION_REPLY_INFO, REPLY_INSTRUCTIONS } from "./replyInstructions.js";
@@ -20,16 +21,11 @@ export function isReplyDraftAvailable(): boolean {
   return isOpenAiConfigured();
 }
 
-/** Google's v4 API returns reviews in another language than the
- * account's as "(Translated by Google) <translation> (Original) <original>"
- * (or the Dutch labels). The language rules are about what the reviewer
- * actually wrote, so the model gets the original only. */
-const TRANSLATED =
-  /^\((?:Translated by Google|Vertaald door Google)\)\s*[\s\S]*?\s*\((?:Original|Origineel)\)\s*([\s\S]*)$/i;
-
+/** The language rules are about what the reviewer actually wrote, so the
+ * model gets the original only, without Google's translation. */
 export function originalText(text: string): { text: string; translatedByGoogle: boolean } {
-  const m = text.trim().match(TRANSLATED);
-  return m ? { text: m[1].trim(), translatedByGoogle: true } : { text: text.trim(), translatedByGoogle: false };
+  const { original, translation } = splitReviewText(text);
+  return { text: original, translatedByGoogle: translation !== null };
 }
 
 const DUTCH_WORDS = new Set(
