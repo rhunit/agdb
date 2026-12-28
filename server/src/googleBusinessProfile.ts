@@ -1,3 +1,4 @@
+import { clearAlert, raiseAlert } from "./alerts.js";
 import type { OAuth2Client } from "google-auth-library";
 
 export type InternalLocationId =
@@ -7,6 +8,8 @@ export type InternalLocationId =
   | "boerejongens"
   | "almere"
   | "amsterdamgenetics";
+
+const EXPECTED_LOCATIONS: InternalLocationId[] = ["centrum", "sloterdijk", "west", "boerejongens", "almere", "amsterdamgenetics"];
 
 export interface DiscoveredLocation {
   /** Our internal id, matched by name — see matchInternalId(). */
@@ -34,7 +37,11 @@ export function matchInternalId(title: string, address = ""): InternalLocationId
   const a = address.toLowerCase();
   if (a.includes("baarsjesweg")) return "west";
   if (a.includes("utrechtsestraat")) return "boerejongens";
-  if (t.includes("bij amsterdam")) return "centrum";
+  // Coffeeshop BIJ: by its street, and by title ("Coffeeshop BIJ Amsterdam",
+  // or just "Coffeeshop BIJ" — a title without "Amsterdam" once left it
+  // unmatched, so replies failed with "Locatie centrum niet gevonden").
+  if (a.includes("bonairestraat")) return "centrum";
+  if (/\bbij\b/.test(t)) return "centrum";
   if (t.includes("sloterdijk")) return "sloterdijk";
   if (t.includes("boerejongens") && t.includes("west")) return "west";
   if (t.includes("boerejongens") && t.includes("almere")) return "almere";
@@ -108,7 +115,29 @@ export async function listLocations(auth: OAuth2Client): Promise<DiscoveredLocat
   }
   const result = await fetchLocations(auth);
   locationsCache = { data: result, fetchedAt: Date.now() };
+  checkMissingLocations(result);
   return result;
+}
+
+/** Every location the dashboard shows needs a matched Business Profile
+ * location, or its reviews stop updating and replies fail. Mailed (see
+ * ./alerts) with the profile names that did come back unmatched. */
+function checkMissingLocations(found: DiscoveredLocation[]): void {
+  const matched = new Set(found.map((l) => l.internalId).filter(Boolean));
+  const missing = EXPECTED_LOCATIONS.filter((id) => !matched.has(id));
+  if (missing.length === 0) {
+    clearAlert("locations");
+    return;
+  }
+  const unmatched = found.filter((l) => !l.internalId).map((l) => `"${l.name}"`);
+  console.warn(`locations: no Business Profile match for ${missing.join(", ")}; unmatched profiles: ${unmatched.join(", ") || "none"}`);
+  raiseAlert(
+    "locations",
+    `Business Profile-locatie niet herkend: ${missing.join(", ")}`,
+    "Voor deze locatie(s) vindt het dashboard geen bijbehorend Google Business Profile meer, bijvoorbeeld omdat de naam of het adres in Google is gewijzigd. " +
+      "Nieuwe reviews komen er dan niet bij en reageren lukt niet.\n\n" +
+      `Niet herkende profielen in het account: ${unmatched.join(", ") || "geen"}`,
+  );
 }
 
 async function fetchLocations(auth: OAuth2Client): Promise<DiscoveredLocation[]> {
