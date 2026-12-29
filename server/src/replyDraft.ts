@@ -101,9 +101,32 @@ const PROUD_LINE_CHANCE = 0.15;
 /** "Beste coffeeshop", "best shop in Amsterdam", "beste van Amsterdam"… */
 const CALLED_BEST =
   /\bbest[e]?\s+(?:coffee\s?shop|shop|van\s+amsterdam|in\s+amsterdam|of\s+amsterdam)|\bbest[e]?\s+(?:\p{L}+\s+){0,3}(?:in|van|of)\s+(?:amsterdam|town|the city)\b/iu;
-/** How often a review calling us the best gets the "bekroont als beste
- * shop" line — sporadic on purpose, so it doesn't become a fixed phrase. */
-const BEST_SHOP_LINE_CHANCE = 0.35;
+/** The fixed line for a review calling us the best (the business's own
+ * wording), with the location's city. */
+function bestLines(city: string): { nl: string; en: string } {
+  return {
+    nl: `Wij waarderen het enorm dat je ons als beste coffeeshop van ${city} bekroont.`,
+    en: `We really appreciate you crowning us the best coffeeshop in ${city}.`,
+  };
+}
+
+/** Last line before the 💚 of every 4 and 5 star reply (where the location
+ * has it): added by the code, so it's always there and always worded so. */
+export function tripAdvisorLine(rating: number, language: "nl" | "en"): string {
+  if (language === "en") {
+    return rating === 5
+      ? "If you'd like to share your 5-star experience with us on TripAdvisor as well, we'd really appreciate it."
+      : "If you'd like to share your experience with us on TripAdvisor as well, we'd really appreciate it.";
+  }
+  return rating === 5
+    ? "Mocht je jouw 5-sterren ervaring ook op TripAdvisor bij ons willen delen, dan stellen wij dat zeer op prijs."
+    : "Mocht je jouw ervaring ook op TripAdvisor bij ons willen delen, dan stellen wij dat zeer op prijs.";
+}
+
+export function withTripAdvisor(draft: string, line: string): string {
+  const body = draft.replace(/\s*💚\s*$/u, "").trimEnd();
+  return `${body} ${line} 💚`;
+}
 
 // Each draft is a separate call, so the model can't see its earlier
 // replies and keeps landing on the same greeting and phrasing. The code
@@ -169,7 +192,14 @@ function openingLines(rating: number): string[] {
   return [
     "Bedankt voor je bezoek, [naam]!",
     `Bedankt voor het achterlaten van deze ${review}, [naam]!`,
-    ...(rating === 5 ? ["Hier doen we het uiteindelijk voor, [naam]!"] : []),
+    ...(rating === 5
+      ? [
+          "Hier doen we het uiteindelijk voor, [naam]!",
+          "Dank je wel voor je lovende woorden, [naam]!",
+          "Bedankt voor je lovende review, [naam]!",
+          "Bedankt dat je ons hebt bekroond met 5 sterren, [naam]!",
+        ]
+      : []),
     thanksForTime,
     `Wij waarderen enorm dat je de tijd hebt genomen om deze ${review} bij ons achter te laten, [naam]!`,
   ];
@@ -240,6 +270,7 @@ async function complete(system: string, user: string, temperature: number): Prom
 
 const CHECK_INSTRUCTIONS = `Je controleert een concept-reactie op een Google-review voordat die geplaatst wordt. Verbeter alleen wat fout is en laat de rest zoals het is.
 Controleer:
+- Vaste zin: staat er "Wij waarderen het enorm dat je ons als beste coffeeshop van … bekroont." (of de Engelse versie) in de reactie? Laat die zin letterlijk staan.
 - Taal: volg de opgegeven taal van de reactie. Engels betekent de hele reactie in het Engels, zonder een enkel Nederlands woord (ook niet in de uitnodiging om terug te komen of de afsluiting). Nederlands betekent de hele reactie in het Nederlands.
 - Sterren: noemt de reactie een ander aantal sterren dan de review heeft (bijvoorbeeld "bedankt voor je 5-sterren beoordeling" bij een review van 1 ster)? Corrigeer dat. Bij 1-3 sterren wordt bedankt voor de feedback, niet voor de sterren of "de mooie beoordeling". Alleen "we streven naar een 5-sterren ervaring" mag altijd.
 - Spelling en grammatica: foutloos. Schrijf "[aantal]-sterren review", "[aantal]-sterren beoordeling" en "5-sterren ervaring" (koppelteken, dan een spatie). Schrijf "super" los: "super bedankt". Gebruik niet het woord "prachtig".
@@ -280,12 +311,14 @@ export async function generateReplyDraft(req: ReplyDraftRequest): Promise<string
     ratingGuidance(req.rating),
     `Reviewtekst: ${reviewText ? `"""${reviewText}"""` : "(geen tekst — alleen sterren)"}`,
   ];
-  if (CALLED_BEST.test(reviewText)) {
+  const best = CALLED_BEST.test(reviewText) && info.bestCity ? bestLines(info.bestCity) : null;
+  if (best) {
     reviewBlock.push(
-      Math.random() < BEST_SHOP_LINE_CHANCE
-        ? 'De reviewer noemt ons de beste: verwerk in deze reactie de strekking "Bedankt dat je ons bekroont als beste shop van Amsterdam!" (in eigen woorden mag; in het Engels vertaald bij een Engelse reactie).'
-        : 'De reviewer noemt ons de beste: gebruik in deze reactie NIET de zin over "bekronen als beste shop van Amsterdam", reageer er op een andere manier op.',
+      `De reviewer noemt ons de beste: neem deze zin letterlijk op in de reactie (bij een Engelse reactie de Engelse versie): "${best.nl}" / Engels: "${best.en}"`,
     );
+  }
+  if (req.rating >= 4 && info.tripAdvisor) {
+    reviewBlock.push("Noem TripAdvisor niet in de reactie: die uitnodiging voegen we er zelf aan toe.");
   }
   if (PRODUCT_WORDS.test(reviewText)) {
     reviewBlock.push(
@@ -335,6 +368,17 @@ export async function generateReplyDraft(req: ReplyDraftRequest): Promise<string
       if (attempt < STAR_RETRIES) continue;
       // Last resort after the retries: swap the word itself.
       draft = draft.replace(PRODUCT_PHRASE, language === "en" ? "our products" : "onze producten");
+    }
+    if (best) {
+      const line = language === "en" ? best.en : best.nl;
+      if (!draft.toLowerCase().includes(line.toLowerCase().slice(0, 40))) {
+        if (attempt < STAR_RETRIES) continue;
+        // Last resort: right after the opening sentence.
+        draft = draft.replace(/^([^.!?]*[.!?])\s*/u, `$1 ${line} `);
+      }
+    }
+    if (req.rating >= 4 && info.tripAdvisor) {
+      draft = withTripAdvisor(draft, tripAdvisorLine(req.rating, language === "en" ? "en" : "nl"));
     }
     recent.unshift(draft);
     recent.length = Math.min(recent.length, RECENT_LIMIT);

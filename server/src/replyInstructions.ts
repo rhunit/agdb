@@ -52,7 +52,7 @@ Ook 5-sterren reviews uitgebreid beantwoorden. Benoem specifieke complimenten, p
 Als iemand bijvoorbeeld enthousiast is over Super Silver Haze, benoem deze soort expliciet en geef aan dat we onze uiterste best doen voor de beste kwaliteit.
 Bij enthousiaste reacties over edibles/spacecake mag je Spacetry gebruiken. Geef bijvoorbeeld aan dat we dit vaker van klanten horen en dat het erg leuk is om dit opnieuw terug te lezen.
 Gebruik niet iedere keer dezelfde formuleringen zoals "kwaliteit en service staan voorop". Zorg voor natuurlijke afwisseling.
-Noemt iemand ons de beste coffeeshop, de beste shop of de beste van Amsterdam? Dan mag je af en toe (niet altijd) antwoorden met de strekking: "Bedankt dat je ons bekroont als beste shop van Amsterdam!" Of dat in deze reactie past, staat bij de review hieronder.
+Noemt iemand ons de beste coffeeshop, de beste shop of de beste van Amsterdam? Dan staat bij de review hieronder welke vaste zin je daarvoor gebruikt.
 
 Negatieve reviews
 Geef nooit direct toe dat wij of een medewerker een fout hebben gemaakt.
@@ -138,6 +138,11 @@ export interface LocationReplyInfo {
   welcomeBack: string;
   /** The same line for replies in English. */
   welcomeBackEn: string;
+  /** "Beste coffeeshop van <city>" when a reviewer calls us the best; null
+   * leaves that fixed line out (Amsterdam Genetics). */
+  bestCity: string | null;
+  /** Whether positive replies end with the TripAdvisor invitation. */
+  tripAdvisor: boolean;
 }
 
 const BOEREJONGENS_WELCOME = "We verwelkomen je graag weer in één van onze Boerejongens locaties.";
@@ -151,30 +156,40 @@ export const LOCATION_REPLY_INFO: Record<InternalLocationId, LocationReplyInfo> 
     feedbackUrl: "https://coffeeshopbij.com/ervaring-en-suggesties/",
     welcomeBack: "We verwelkomen je graag weer bij Coffeeshop BIJ.",
     welcomeBackEn: "We'd love to welcome you back at Coffeeshop BIJ.",
+    bestCity: "Amsterdam",
+    tripAdvisor: true,
   },
   sloterdijk: {
     name: "Coffeeshop Sloterdijk",
     feedbackUrl: "https://coffeeshopsloterdijk.com/ervaring-en-suggesties/",
     welcomeBack: "We verwelkomen je graag weer bij Coffeeshop Sloterdijk.",
     welcomeBackEn: "We'd love to welcome you back at Coffeeshop Sloterdijk.",
+    bestCity: "Amsterdam",
+    tripAdvisor: true,
   },
   almere: {
     name: "Boerejongens Almere",
     feedbackUrl: "https://www.boerejongens.com/ervaring-en-suggesties-almere/",
     welcomeBack: BOEREJONGENS_WELCOME,
     welcomeBackEn: BOEREJONGENS_WELCOME_EN,
+    bestCity: "Almere",
+    tripAdvisor: true,
   },
   boerejongens: {
     name: "Boerejongens Centrum",
     feedbackUrl: "https://www.boerejongens.com/ervaring-en-suggesties-centrum/",
     welcomeBack: BOEREJONGENS_WELCOME,
     welcomeBackEn: BOEREJONGENS_WELCOME_EN,
+    bestCity: "Amsterdam",
+    tripAdvisor: true,
   },
   west: {
     name: "Boerejongens West",
     feedbackUrl: "https://www.boerejongens.com/ervaring-en-suggesties-west/",
     welcomeBack: BOEREJONGENS_WELCOME,
     welcomeBackEn: BOEREJONGENS_WELCOME_EN,
+    bestCity: "Amsterdam",
+    tripAdvisor: true,
   },
   // Not covered by the instructions yet: no feedback link or own closing
   // line was given, so replies leave the link out and use the general one.
@@ -183,5 +198,9 @@ export const LOCATION_REPLY_INFO: Record<InternalLocationId, LocationReplyInfo> 
     feedbackUrl: null,
     welcomeBack: "We verwelkomen je graag weer bij Amsterdam Genetics.",
     welcomeBackEn: "We'd love to welcome you back at Amsterdam Genetics.",
+    // No TripAdvisor line and no "beste coffeeshop" line: not a coffeeshop
+    // on TripAdvisor (merchandise and seeds).
+    bestCity: null,
+    tripAdvisor: false,
   },
 };
