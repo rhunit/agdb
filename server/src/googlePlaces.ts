@@ -207,7 +207,7 @@ async function searchPlaceSummary(locationId: InternalLocationId): Promise<Place
   return toSummary(place);
 }
 
-export async function getAllPlacesSummaries(): Promise<
+async function fetchAllPlacesSummaries(): Promise<
   Partial<Record<InternalLocationId, PlaceSummary>>
 > {
   const settled = await Promise.allSettled(
@@ -245,4 +245,71 @@ export async function getAllPlacesSummaries(): Promise<
     clearAlert("places");
   }
   return out;
+}
+
+// ---- 6-hour buffer ----
+// Every Places details call is billed (beyond Google's monthly free
+// requests), and every dashboard load used to make six of them. Ratings
+// and counts barely move within hours, so the summaries are fetched at
+// most once per 6 hours and kept on the volume (a restart or deploy
+// doesn't refetch). A round where a location failed is kept for only 15
+// minutes, so it's retried soon without hammering Google during an outage.
+const SUMMARY_FILE = join(DATA_DIR, "places-summary.json");
+const FRESH_MS = 6 * 60 * 60 * 1000;
+const RETRY_MS = 15 * 60 * 1000;
+
+type Summaries = Partial<Record<InternalLocationId, PlaceSummary>>;
+interface StoredSummaries {
+  fetchedAt: string;
+  complete: boolean;
+  data: Summaries;
+}
+
+let stored: StoredSummaries | null | undefined;
+let inFlight: Promise<Summaries> | null = null;
+
+function loadStored(): StoredSummaries | null {
+  if (stored !== undefined) return stored;
+  stored = null;
+  if (existsSync(SUMMARY_FILE)) {
+    try {
+      stored = JSON.parse(readFileSync(SUMMARY_FILE, "utf-8")) as StoredSummaries;
+    } catch {
+      // Unreadable: fetch afresh.
+    }
+  }
+  return stored;
+}
+
+function saveStored(value: StoredSummaries): void {
+  stored = value;
+  try {
+    if (!existsSync(DATA_DIR)) mkdirSync(DATA_DIR, { recursive: true });
+    writeFileSync(SUMMARY_FILE, JSON.stringify(value), "utf-8");
+  } catch (err) {
+    console.error("places: saving summaries failed:", (err as Error).message);
+  }
+}
+
+export async function getAllPlacesSummaries(): Promise<Summaries> {
+  const current = loadStored();
+  if (current) {
+    const age = Date.now() - Date.parse(current.fetchedAt);
+    if (age < (current.complete ? FRESH_MS : RETRY_MS)) return current.data;
+  }
+  // Several dashboards loading at once share one round of calls.
+  if (!inFlight) {
+    inFlight = fetchAllPlacesSummaries()
+      .then((data) => {
+        const complete = ACTIVE_LOCATIONS.every((id) => data[id]);
+        // A round that got nothing keeps the last good data on screen.
+        const keep = Object.keys(data).length === 0 && current ? current.data : data;
+        saveStored({ fetchedAt: new Date().toISOString(), complete, data: keep });
+        return keep;
+      })
+      .finally(() => {
+        inFlight = null;
+      });
+  }
+  return inFlight;
 }
