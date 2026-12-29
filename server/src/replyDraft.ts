@@ -31,6 +31,7 @@ export function originalText(text: string): { text: string; translatedByGoogle: 
 const DUTCH_WORDS = new Set(
   "de het een en is niet wel heel erg zeer goed goede aardig aardige vriendelijk vriendelijke personeel bedankt lekker lekkere prima mooi mooie leuk leuke zijn voor met van ook maar dat wat je jullie wij we hier daar altijd nooit echt super top geweldig fijn fijne winkel zaak kwaliteit service medewerker medewerkers bediening wiet hasj soort soorten gezellig gezellige aanrader beste ik mijn heb hebben was waren kan kun mensen jongens meiden sfeer prijs prijzen snel snelle behulpzaam behulpzame klantvriendelijk vriendelijkheid aanbod keuze altijd weer zeker zo zoals ga gaan kom komen terug bezoek bezocht".split(" "),
 );
+const SHARED_WORDS = new Set(["de", "en", "je", "is", "was", "we", "zo", "ga"]);
 const ENGLISH_WORDS = new Set(
   "the and is are was were very good great nice friendly staff thanks thank amazing awesome best place shop this that with for of in to it i my we you they really definitely recommend quality service weed hash strain strains love loved price prices will again lovely people perfect nice cool chill vibe vibes excellent wonderful helpful kind guys guy team atmosphere music selection fast quick always everything everyone so too not but all our your us me them had got get go went come came back visit visited store strong buy bought worth super fantastic beautiful polite professional fair recommended highly must amsterdam's thanks".split(" "),
 );
@@ -62,7 +63,9 @@ export function replyLanguage(fullText: string): "nl" | "en" | null {
   let nl = 0;
   let en = 0;
   for (const w of words) {
-    if (DUTCH_WORDS.has(w)) nl++;
+    // Words that are just as common in French, Spanish or English ("de",
+    // "en", "je") say nothing: a French review once got a Dutch reply.
+    if (DUTCH_WORDS.has(w) && !SHARED_WORDS.has(w)) nl++;
     if (ENGLISH_WORDS.has(w)) en++;
   }
   if (nl === 0 && en === 0) return words.length === 0 ? "nl" : null;
@@ -270,7 +273,6 @@ async function complete(system: string, user: string, temperature: number): Prom
 
 const CHECK_INSTRUCTIONS = `Je controleert een concept-reactie op een Google-review voordat die geplaatst wordt. Verbeter alleen wat fout is en laat de rest zoals het is.
 Controleer:
-- Vaste zin: staat er "Wij waarderen het enorm dat je ons als beste coffeeshop van … bekroont." (of de Engelse versie) in de reactie? Laat die zin letterlijk staan.
 - Taal: volg de opgegeven taal van de reactie. Engels betekent de hele reactie in het Engels, zonder een enkel Nederlands woord (ook niet in de uitnodiging om terug te komen of de afsluiting). Nederlands betekent de hele reactie in het Nederlands.
 - Sterren: noemt de reactie een ander aantal sterren dan de review heeft (bijvoorbeeld "bedankt voor je 5-sterren beoordeling" bij een review van 1 ster)? Corrigeer dat. Bij 1-3 sterren wordt bedankt voor de feedback, niet voor de sterren of "de mooie beoordeling". Alleen "we streven naar een 5-sterren ervaring" mag altijd.
 - Spelling en grammatica: foutloos. Schrijf "[aantal]-sterren review", "[aantal]-sterren beoordeling" en "5-sterren ervaring" (koppelteken, dan een spatie). Schrijf "super" los: "super bedankt". Gebruik niet het woord "prachtig".
@@ -369,13 +371,18 @@ export async function generateReplyDraft(req: ReplyDraftRequest): Promise<string
       // Last resort after the retries: swap the word itself.
       draft = draft.replace(PRODUCT_PHRASE, language === "en" ? "our products" : "onze producten");
     }
-    if (best) {
-      const line = language === "en" ? best.en : best.nl;
-      if (!draft.toLowerCase().includes(line.toLowerCase().slice(0, 40))) {
-        if (attempt < STAR_RETRIES) continue;
-        // Last resort: right after the opening sentence.
-        draft = draft.replace(/^([^.!?]*[.!?])\s*/u, `$1 ${line} `);
-      }
+    // The fixed "beste coffeeshop" line only where the reviewer called us
+    // the best, and only word for word (it once appeared half-filled, with
+    // "van …", on a 1-star reply): every other version is taken out.
+    const line = best ? (language === "en" ? best.en : best.nl) : null;
+    draft = draft.replace(
+      /(^|[.!?])\s*[^.!?]*\b(?:beste coffeeshop van|crowning us the best)\b[^.!?]*[.!?]/giu,
+      (sentence, before: string) => (line && sentence.includes(line) ? sentence : before),
+    );
+    if (line && !draft.includes(line)) {
+      if (attempt < STAR_RETRIES) continue;
+      // Last resort: right after the opening sentence.
+      draft = draft.replace(/^([^.!?]*[.!?])\s*/u, `$1 ${line} `);
     }
     if (req.rating >= 4 && info.tripAdvisor) {
       draft = withTripAdvisor(draft, tripAdvisorLine(req.rating, language === "en" ? "en" : "nl"));
